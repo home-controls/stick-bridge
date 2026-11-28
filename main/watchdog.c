@@ -31,6 +31,22 @@ static uint32_t s_test_target;     // test builds: ping this instead
 static RTC_NOINIT_ATTR uint32_t s_rtc_magic;
 static RTC_NOINIT_ATTR char s_rtc_reason[96];
 static char s_last_reason[96];
+#define RQ_MAGIC 0x52515354u  // "RQST"
+static RTC_NOINIT_ATTR uint32_t s_rtc_rq_magic;
+static RTC_NOINIT_ATTR char s_rtc_rq[176];
+static char s_last_request[176];
+
+const char *restart_last_request(void) { return s_last_request; }
+
+void restart_requested(const char *why) {
+    ESP_LOGW(TAG, "Restarting on request: %s", why);
+    strlcpy(s_rtc_rq, why, sizeof(s_rtc_rq));
+    s_rtc_rq_magic = RQ_MAGIC;
+    vTaskDelay(pdMS_TO_TICKS(300));  // let the log line out
+    esp_restart();
+    for (;;) {
+    }
+}
 
 const char *watchdog_last_reason(void) { return s_last_reason; }
 
@@ -154,6 +170,13 @@ void watchdog_start(void) {
         stats_event(EV_WARN, "Restarted by the watchdog: %s", s_last_reason);
     }
     s_rtc_magic = 0;
+    if (s_rtc_rq_magic == RQ_MAGIC && esp_reset_reason() == ESP_RST_SW) {
+        s_rtc_rq[sizeof(s_rtc_rq) - 1] = 0;
+        strlcpy(s_last_request, s_rtc_rq, sizeof(s_last_request));
+        stats_event(EV_INFO, "Restarted on request: %s", s_last_request);
+        ESP_LOGI(TAG, "Last restart was requested: %s", s_last_request);
+    }
+    s_rtc_rq_magic = 0;
     task_start(watchdog_task, "watchdog", 3072, NULL, 2, false);
 }
 

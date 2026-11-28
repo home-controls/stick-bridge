@@ -57,7 +57,7 @@ static void power_cycle_check(void) {
     if (n >= POWER_CYCLES_FOR_RESET) {
         ESP_LOGW(TAG, "%d quick power cycles: factory reset", POWER_CYCLES_FOR_RESET);
         settings_factory_reset();
-        esp_restart();
+        restart_requested("factory reset by quick power cycles");
     }
     if (n > 1) ESP_LOGW(TAG, "Quick power cycle %u of %d (factory reset at %d)", n, POWER_CYCLES_FOR_RESET, POWER_CYCLES_FOR_RESET);
     static esp_timer_handle_t t;

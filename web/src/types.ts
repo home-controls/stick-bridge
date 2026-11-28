@@ -31,7 +31,7 @@ export interface UpdateState {
 export interface Status {
   update_available?: string;
   fw: { version: string; project: string; idf: string; built: string; partition: string; pending_verify: boolean };
-  sys: { chip: string; reset_reason: string; watchdog?: string; temp_c: number; heap_free: number; heap_min: number; heap_largest: number;
+  sys: { chip: string; reset_reason: string; watchdog?: string; restart_request?: string; temp_c: number; heap_free: number; heap_min: number; heap_largest: number;
     psram_total?: number; psram_free?: number; psram_min?: number };
   uptime: number;
   epoch: number;

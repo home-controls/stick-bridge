@@ -19,6 +19,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "fwcheck.h"
+#include "watchdog.h"
 #include "fwcat_core.h"
 #include "updtrain_core.h"
 #include "version_core.h"
@@ -505,8 +506,10 @@ static void do_install(void) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_up.state = UP_REBOOTING;
     xSemaphoreGive(s_lock);
-    vTaskDelay(pdMS_TO_TICKS(1500));
-    esp_restart();
+    vTaskDelay(pdMS_TO_TICKS(1200));
+    char why[112];
+    snprintf(why, sizeof(why), "update to %s installed from the release train", r.latest);
+    restart_requested(why);
 }
 
 // ---------------------------------------------------------------- task + API

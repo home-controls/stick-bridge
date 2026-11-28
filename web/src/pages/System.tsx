@@ -440,7 +440,7 @@ export function System() {
       <div class="page-head"><div><h1>System</h1><p class="lede">{s.sys.chip} · ESP-IDF {s.fw.idf}</p></div></div>
       <div class="stats">
         <Stat label="Firmware" value={s.fw.version} sub={s.fw.pending_verify ? "on trial" : `running from ${s.fw.partition}`} tone={s.fw.pending_verify ? "warn" : ""} />
-        <Stat label="Uptime" value={duration(s.uptime)} sub={s.sys.watchdog ? `restarted by the watchdog: ${s.sys.watchdog}` : `last reboot: ${s.sys.reset_reason}`}
+        <Stat label="Uptime" value={duration(s.uptime)} sub={s.sys.watchdog ? `restarted by the watchdog: ${s.sys.watchdog}` : s.sys.restart_request ? `last reboot: ${s.sys.restart_request}` : `last reboot: ${s.sys.reset_reason}`}
           tone={/crash|watchdog|brownout/i.test(s.sys.reset_reason) ? "warn" : ""} />
         <Stat label="Chip temperature" value={`${s.sys.temp_c.toFixed(1)} °C`} sub={s.sys.temp_c > 65 ? "running hot" : "normal"}
           tone={s.sys.temp_c > 75 ? "bad" : s.sys.temp_c > 65 ? "warn" : ""} />

@@ -74,6 +74,7 @@ void sysinfo_add_json(cJSON *root) {
     cJSON_AddStringToObject(sys, "chip", chip);
     cJSON_AddStringToObject(sys, "reset_reason", watchdog_last_reason()[0] ? "Watchdog" : reset_name(s_reset));
     cJSON_AddStringToObject(sys, "watchdog", watchdog_last_reason());
+    cJSON_AddStringToObject(sys, "restart_request", restart_last_request());
     cJSON_AddNumberToObject(sys, "temp_c", sysinfo_temperature());
     // heap_* = internal RAM (what can run out); psram_* = the 32 MB PSRAM (0 when it isn't enabled/found)
     cJSON_AddNumberToObject(sys, "heap_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
