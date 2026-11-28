@@ -523,13 +523,37 @@ static void set_session_cookie(httpd_req_t *req, const char *tok) {
     httpd_resp_set_hdr(req, "Set-Cookie", cookie);
 }
 
-static void schedule_reboot(int ms) {
+static char s_reboot_why[176];
+static void reboot_now(void *arg) {
+    (void)arg;
+    restart_requested(s_reboot_why);
+}
+
+// Restarts in ms (the answer goes out first), recording why and who asked (restart_requested).
+static void schedule_reboot(int ms, const char *why) {
     static esp_timer_handle_t t;
+    strlcpy(s_reboot_why, why, sizeof(s_reboot_why));
     if (t == NULL) {
-        const esp_timer_create_args_t a = {.callback = (esp_timer_cb_t)esp_restart, .name = "reboot"};
+        const esp_timer_create_args_t a = {.callback = reboot_now, .name = "reboot"};
         esp_timer_create(&a, &t);
     }
     esp_timer_start_once(t, (uint64_t)ms * 1000);
+}
+
+// Who sent a request, for the restart record: how it signed in and from which address.
+static void requester(httpd_req_t *req, char *out, size_t n) {
+    auth_kind_t k = auth_kind(req);
+    const char *how = k == AUTH_SESSION ? "a signed-in browser" : k == AUTH_TOKEN ? "the API token (Zigbee Studio)"
+                    : k == AUTH_BASIC ? "the password (Basic)" : "an unknown client";
+    struct sockaddr_in6 a;
+    socklen_t l = sizeof(a);
+    char ip[48] = "an unknown address";
+    if (getpeername(httpd_req_to_sockfd(req), (struct sockaddr *)&a, &l) == 0) {
+        if (a.sin6_family == AF_INET) inet_ntop(AF_INET, &((struct sockaddr_in *)&a)->sin_addr, ip, sizeof(ip));
+        else if (a.sin6_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&a.sin6_addr)) inet_ntop(AF_INET, &a.sin6_addr.s6_addr[12], ip, sizeof(ip));
+        else if (a.sin6_family == AF_INET6) inet_ntop(AF_INET6, &a.sin6_addr, ip, sizeof(ip));
+    }
+    snprintf(out, n, "%s at %s", how, ip);
 }
 
 // ---------------------------------------------------------------- page + session endpoints
@@ -1492,8 +1516,12 @@ static esp_err_t h_update_install(httpd_req_t *req) {
 static esp_err_t h_reboot(httpd_req_t *req) {
     REQUIRE_CHANGE(req);
     if (ncpflash_busy()) return send_error(req, "409 Conflict", "The stick's firmware is being flashed: wait for it to finish");
-    stats_event(EV_INFO, "Reboot requested from the dashboard");
-    schedule_reboot(800);
+    char who[96], why[176];
+    requester(req, who, sizeof(who));
+    snprintf(why, sizeof(why), "reboot asked for by %s", who);
+    stats_event(EV_INFO, "Reboot requested by %s", who);
+    ESP_LOGW(TAG, "Reboot requested by %s", who);
+    schedule_reboot(800, why);
     return send_ok(req);
 }
 
@@ -1512,8 +1540,12 @@ static esp_err_t h_factory(httpd_req_t *req) {
     bool ok = cJSON_IsString(c) && strcmp(c->valuestring, "RESET") == 0;
     cJSON_Delete(j);
     if (!ok) return send_error(req, "400 Bad Request", "Send {\"confirm\":\"RESET\"}");
+    char who[96], why[176];
+    requester(req, who, sizeof(who));
+    snprintf(why, sizeof(why), "factory reset asked for by %s", who);
+    ESP_LOGW(TAG, "Factory reset requested by %s", who);
     settings_factory_reset();
-    schedule_reboot(800);
+    schedule_reboot(800, why);
     return send_ok(req);
 }
 
@@ -1603,7 +1635,10 @@ static esp_err_t h_ota(httpd_req_t *req) {
     cJSON *r = cJSON_CreateObject();
     cJSON_AddBoolToObject(r, "ok", true);
     cJSON_AddStringToObject(r, "version", new_ver);
-    schedule_reboot(1500);
+    char who[96], why[176];
+    requester(req, who, sizeof(who));
+    snprintf(why, sizeof(why), "firmware %s uploaded by %s", new_ver, who);
+    schedule_reboot(1500, why);
     return send_json(req, r);
 }
 

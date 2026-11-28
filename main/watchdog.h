@@ -15,6 +15,12 @@ void watchdog_feed(void);
 const char *watchdog_last_reason(void);
 // Restart now, keeping why.
 void watchdog_restart(const char *why) __attribute__((noreturn));
+// A restart someone asked for (reboot, factory reset, firmware upload or update, quick power cycles): logged, kept
+// across the reset in RTC memory, and named in the next boot's log line and on the System page. A reboot request
+// used to be only a dashboard event in RAM, lost at the very restart it caused.
+void restart_requested(const char *why) __attribute__((noreturn));
+// Why the last restart was requested, or "" (valid after watchdog_start()).
+const char *restart_last_request(void);
 
 #ifdef CONFIG_BRIDGE_TEST_HOOKS
 // Test builds only: "task" stalls the bridge's receive task, "heap" eats memory, "net" checks an

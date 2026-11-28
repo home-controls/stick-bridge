@@ -20,10 +20,16 @@
 #include "stats.h"
 #include "net.h"
 #include "watchdog.h"
+#include "outq_core.h"
+#include "esp_heap_caps.h"
 
 static const char *TAG = "bridge";
 
 #define HOLD_MAX 1024
+// Bytes for a client that isn't taking them wait in a ring in PSRAM (outq_core.c); the client is dropped only when
+// nothing went out for STALL_DROP_US (about when TCP keepalive would give up on a dead host anyway) or the ring fills.
+#define OUTQ_CAP (64 * 1024)
+#define STALL_DROP_US (20 * 1000 * 1000LL)
 
 // One radio's TCP side.
 typedef struct {
@@ -40,6 +46,8 @@ typedef struct {
     SemaphoreHandle_t send_lock;
     volatile bool kick;
     char kick_why[64];
+    oq_t oq;            // stick -> client bytes not sent yet (under send_lock)
+    bool stall_logged;  // the current stall was logged (under send_lock)
     bool dongle_was_ready;
     bool warned_open;  // "anyone may connect" said once this start
     uint32_t last_refused_ip, last_refused_s;
@@ -166,6 +174,8 @@ static void drop_client(link_t *l, const char *why) {
     xSemaphoreTake(l->send_lock, portMAX_DELAY);
     l->client = -1;
     close(fd);
+    oq_reset(&l->oq, esp_timer_get_time());
+    l->stall_logged = false;
     xSemaphoreGive(l->send_lock);
     char ip[16], dur[24];
     stats_lock();
@@ -209,8 +219,7 @@ static void setup_client_socket(int fd) {
     setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
     setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
     setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
-    struct timeval tv = {.tv_sec = 2, .tv_usec = 0};
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    // No send timeout: tx_task sends without blocking and keeps what doesn't go out (outq_core.c).
 }
 
 static void handle_accept(link_t *l) {
@@ -259,6 +268,8 @@ static void handle_accept(link_t *l) {
     if (l->idx == 0) ezsp_decode_reset();
     session_begin(l);
     xSemaphoreTake(l->send_lock, portMAX_DELAY);
+    oq_reset(&l->oq, esp_timer_get_time());
+    l->stall_logged = false;
     l->client = fd;
     xSemaphoreGive(l->send_lock);
     stats_lock();
@@ -390,6 +401,57 @@ static void rx_task(void *arg) {
     }
 }
 
+// Queues n new bytes for the client and sends what it takes now, without blocking. A client (or a network path to
+// it) that stops taking bytes keeps them waiting; it is dropped when nothing went out for STALL_DROP_US or the queue
+// fills. Stalls and recoveries are logged, so a slow Home Assistant host shows up as that rather than a mystery.
+static void flush_client(link_t *l, const uint8_t *b, size_t n) {
+    int64_t now = esp_timer_get_time();
+    const char *give_up = NULL;
+    xSemaphoreTake(l->send_lock, portMAX_DELAY);
+    int fd = l->client;  // read under the lock: still this radio's client while we send
+    if (fd < 0) {
+        oq_reset(&l->oq, now);
+        xSemaphoreGive(l->send_lock);
+        return;
+    }
+    if (n && !oq_push(&l->oq, b, n)) give_up = "stopped taking data and 64 KB were waiting";
+    while (!give_up && l->oq.len) {
+        const uint8_t *p;
+        size_t run = oq_peek(&l->oq, &p);
+        int w = send(fd, p, run, MSG_DONTWAIT);
+        if (w > 0) {
+            oq_consume(&l->oq, (size_t)w, now);
+        } else if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            oq_blocked(&l->oq, now);
+            break;
+        } else {
+            ESP_LOGW(TAG, "Radio %d: send to client failed: errno %d", l->idx + 1, errno);
+            shutdown(fd, SHUT_RDWR);  // wake the receive task; it owns the close
+            break;
+        }
+    }
+    if (!give_up && l->oq.stall_since_us && !l->stall_logged && now - l->oq.stall_since_us >= 1000000) {
+        l->stall_logged = true;
+        ESP_LOGW(TAG, "Radio %d: client isn't taking data (%u bytes waiting); keeping them for up to %d s",
+                 l->idx + 1, (unsigned)l->oq.len, (int)(STALL_DROP_US / 1000000));
+    }
+    int64_t stalled = oq_caught_up(&l->oq, now);
+    if (stalled && l->stall_logged) {
+        ESP_LOGI(TAG, "Radio %d: client caught up after %lld ms (%u bytes held at most)", l->idx + 1,
+                 (long long)(stalled / 1000), (unsigned)l->oq.peak);
+        stats_event(EV_WARN, "Radio %d: the client stopped taking data for %lld s and caught up (no reconnect)",
+                    l->idx + 1, (long long)((stalled + 500000) / 1000000));
+        l->stall_logged = false;
+    }
+    if (!give_up && oq_stuck(&l->oq, now, STALL_DROP_US)) give_up = "took no data for 20 s";
+    if (give_up && !l->kick) {
+        ESP_LOGW(TAG, "Radio %d: client %s: dropping it", l->idx + 1, give_up);
+        strlcpy(l->kick_why, give_up, sizeof(l->kick_why));
+        l->kick = true;  // the receive task drops it (drop_client) on its next pass
+    }
+    xSemaphoreGive(l->send_lock);
+}
+
 // Moves stick -> client, one task per radio.
 static void tx_task(void *arg) {
     link_t *l = arg;
@@ -398,8 +460,12 @@ static void tx_task(void *arg) {
     watchdog_task_add();
     for (;;) {
         watchdog_feed();
-        size_t n = xStreamBufferReceive(sb, buf, sizeof(buf), pdMS_TO_TICKS(100));
-        if (n == 0) continue;
+        // while bytes wait for the client, look again soon; otherwise just wait for the stick
+        size_t n = xStreamBufferReceive(sb, buf, sizeof(buf), pdMS_TO_TICKS(l->oq.len ? 20 : 100));
+        if (n == 0) {
+            if (l->oq.len) flush_client(l, NULL, 0);
+            continue;
+        }
         if (l->client < 0) {
             stats_lock();
             g_radio[l->idx].dropped_no_client += n;
@@ -413,20 +479,7 @@ static void tx_task(void *arg) {
         g_radio[l->idx].bytes_in += n;
         g_radio[l->idx].acc_in += n;
         stats_unlock();
-        xSemaphoreTake(l->send_lock, portMAX_DELAY);
-        int fd = l->client;  // read under the lock: still this radio's client while we send
-        size_t off = 0;
-        while (fd >= 0 && off < n) {
-            int w = send(fd, buf + off, n - off, 0);
-            if (w <= 0) {
-                ESP_LOGW(TAG, "Radio %d: send to client failed: errno %d", l->idx + 1, errno);
-                // Wake the receive task; it owns the close.
-                shutdown(fd, SHUT_RDWR);
-                break;
-            }
-            off += w;
-        }
-        xSemaphoreGive(l->send_lock);
+        flush_client(l, buf, n);
     }
 }
 
@@ -440,6 +493,9 @@ void bridge_start(void) {
         l->client = -1;
         l->pd_lock = xSemaphoreCreateMutex();
         l->send_lock = xSemaphoreCreateMutex();
+        uint8_t *oqm = heap_caps_malloc(OUTQ_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!oqm) ESP_LOGE(TAG, "Radio %d: no PSRAM for the client queue: a stalled client is dropped at once", i + 1);
+        oq_init(&l->oq, oqm, OUTQ_CAP, esp_timer_get_time());
         if (i == 0) l->hold = s_hold0;
         // Every radio's tasks run from boot (a stick may turn up any time); an idle radio's just sleep.
         snprintf(s_names[i][0], sizeof(s_names[i][0]), "tcp_tx%d", i);

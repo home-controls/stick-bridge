@@ -279,9 +279,10 @@ static void writer_task(void *arg) {
         store_lines(prev, pn, prev_epoch, &last, out, 8192, true);
         free(prev);
     }
-    const char *wd = watchdog_last_reason();
-    note(s_boot_epoch_ms, 0, "Boot %lu: firmware %s, reset: %s%s%s%s", (unsigned long)s_boot_no, esp_app_get_description()->version,
-         reset_text(), wd[0] ? " (" : "", wd, wd[0] ? ")" : "");
+    const char *wd = watchdog_last_reason(), *rq = restart_last_request();
+    note(s_boot_epoch_ms, 0, "Boot %lu: firmware %s, reset: %s%s%s%s%s%s%s", (unsigned long)s_boot_no,
+         esp_app_get_description()->version, reset_text(), wd[0] ? " (" : "", wd, wd[0] ? ")" : "",
+         rq[0] ? " (requested: " : "", rq, rq[0] ? ")" : "");
     if (s_clock_wait) note(0, esp_log_timestamp(), "Clock not set yet: times are seconds since boot until it is");
     ESP_LOGI(TAG, "Stored log in the %s: %lu KB used, boot %lu", s_where, (unsigned long)(ls_used(&s_ring) / 1024), (unsigned long)s_boot_no);
 

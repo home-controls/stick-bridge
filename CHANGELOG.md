@@ -4,7 +4,7 @@ Each version's notes are what the bridge shows before installing it, so keep the
 
 ## 2.3.0
 
-Since 2.1.3: choose a release train on Settings, Updates: Stable, Release candidates (try each release first) or Custom. The dashboard runs on Preact 11 and the log no longer fills with "error in recv : 128". Bridges set up before the rename move to the new update address. CH340/CH341 and FTDI baud rates rewritten: same at every standard rate, and FTDI no longer gets divisors the chip lacks.
+Since 2.1.3: a release train on Settings, Updates (Stable, Release candidates or Custom). Rides out network or Home Assistant stalls up to 20 s instead of dropping Zigbee2MQTT, and the log names who asked for each restart. Preact 11 dashboard; no more "error in recv : 128" log flood. Bridges set up before the rename move to the new update address. CH340/FTDI baud rates rewritten.
 
 ## 2.2.0 (release candidates only: released as part of 2.3.0)
 
