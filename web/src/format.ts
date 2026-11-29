@@ -1,6 +1,4 @@
-// Formatting: the kit's shared wording, plus the bridge's own.
-
-export { ago, clock, dayClock, duration, bytes, matches, count as num } from "./kit/format";
+// The bridge's own wording; the shared words (ago, duration, bytes, ...) are the kit's (kit/format.ts).
 
 const SL_STATUS: Record<number, string> = {
   0x0004: "Busy", 0x0040: "No MAC ack", 0x004c: "Channel busy (CCA)", 0x0054: "TX scheduler", 0x0058: "TX blocked",

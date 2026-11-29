@@ -3,11 +3,11 @@
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ROLE_CLIENT, config, extraRadios, loadConfig, pollUsb, post, radioAt, radioPick, rebootNeeded, setRadioPick, status, toast, usb } from "../store";
-import { bytes, duration, num } from "../format";
-import { Card, Chip, Empty, Field, KV, Seg, copyText } from "../ui";
-import { Icon } from "../icons";
-import { go } from "../route";
-import { confirmIt } from "../dialog";
+import { bytes, duration, count as num } from "../kit/format";
+import { Card, Chip, Empty, Field, KV, Seg, copyText } from "../kit/ui";
+import { Icon } from "../kit/icons";
+import { go } from "../kit/route";
+import { confirmIt } from "../kit/dialog";
 import type { Config, Radio, RadioLink, Role } from "../types";
 
 export const ROLE_LABEL: Record<Role, string> = { zigbee: "Zigbee", zha: "ZHA", thread: "Thread", zwave: "Z-Wave" };
@@ -73,7 +73,7 @@ export function RadiosRow() {
   if (!s?.radios || extraRadios.value.length === 0) return null;
   const rows = s.radios;
   return (
-    <div style={{ marginTop: "16px" }}>
+    <div style={{ marginTop: "var(--space-4)" }}>
     <Card title={<><Icon name="usb" size={18} /> Radios</>} actions={<span class="muted small">one TCP port each · pick one for its own view</span>}>
       <div class="table-wrap"><table class="data radio-rows">
         <thead><tr><th>Radio</th><th>Stick</th><th class="num">TCP</th><th>Client</th><th class="num">From / to stick</th><th>State</th></tr></thead>
@@ -318,9 +318,9 @@ export function RadiosSettingsCard() {
             const bad = lv ? radioProblem(lv) : null;
             return (
               <div class={`radio-box${bad ? " radio-bad" : ""}`}>
-                <h4 style={{ marginTop: 0, marginBottom: "6px" }}>Radio {r.index + 1}{lv?.stick.present ? <span class="muted"> · {stickName(lv)} on {where(lv.stick.hub_port)}</span> : null}</h4>
+                <h4 style={{ marginTop: 0 }}>Radio {r.index + 1}{lv?.stick.present ? <span class="muted"> · {stickName(lv)} on {where(lv.stick.hub_port)}</span> : null}</h4>
                 {bad && <p class="small bad-text radio-alert"><Icon name="alert" size={14} /> {bad}
-                  {lv?.state === "missing" && <button type="button" class="btn small-btn" onClick={() => forget(r.index, r.role)}>Forget</button>}</p>}
+                  {lv?.state === "missing" && <button type="button" class="btn small" onClick={() => forget(r.index, r.role)}>Forget</button>}</p>}
                 {!bad && lv?.state === "opening" && <p class="small warn-text radio-alert">Opening…</p>}
                 {!bad && flashing && <p class="small warn-text radio-alert">Being flashed: port and baud rate wait until it's done</p>}
                 {!bad && lv?.state === "no_stick" && <p class="small bad-text radio-alert">No stick: plug one into J3 or the hub</p>}
@@ -358,7 +358,7 @@ export function RadiosSettingsCard() {
             );
           })}
         </div>
-        <div style={{ marginTop: "12px" }}>
+        <div style={{ marginTop: "var(--space-3)" }}>
           <Field label="Full-speed-only USB on J3" help="Makes a USB 2.0 or 3.0 hub run at full speed, which the radio sticks behind it need (the P4 can't reach full-speed sticks through a high-speed hub). A stick plugged straight in is full speed anyway. This one needs a reboot.">
             <Seg label="Full-speed-only USB" value={fs ? "on" : "off"} onChange={(v) => setFs(v === "on")} options={[{ v: "on", label: "On (for hubs)" }, { v: "off", label: "Off" }]} />
           </Field>

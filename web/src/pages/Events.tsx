@@ -3,9 +3,9 @@
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import { atUptime, events, extraRadios, radioAt, radioPick } from "../store";
-import { dayClock, matches } from "../format";
-import { Empty, Search, Seg } from "../ui";
-import { Icon } from "../icons";
+import { dayClock, matches } from "../kit/format";
+import { Empty, Search, Seg } from "../kit/ui";
+import { Icon } from "../kit/icons";
 import { RadioSwitcher } from "./Radios";
 import type { BridgeEvent } from "../types";
 
@@ -30,7 +30,7 @@ export function Events() {
     const i = radioOf(e);
     if (!multi || i < 0 || pick !== null) return null;
     const r = radioAt(i);
-    return <span class="ev-radio" title={`Radio ${i + 1}${r ? ` · ${r.name}` : ""}`}>{i + 1}{r ? ` · ${r.name}` : ""}</span>;
+    return <span class="chip ev-radio" title={`Radio ${i + 1}${r ? ` · ${r.name}` : ""}`}>{i + 1}{r ? ` · ${r.name}` : ""}</span>;
   };
   return (
     <div class="page">
@@ -57,7 +57,7 @@ export function Events() {
             {list.map((e) => (
               <li class={`l${e.level} ${fresh && e.id > fresh ? "fresh" : ""}`} key={e.id}>
                 <Icon name={ICON[e.level]} size={16} />
-                <time title={new Date((e.epoch || atUptime(e.up)) * 1000).toLocaleString()}>{dayClock(e.epoch || atUptime(e.up))}</time>
+                <time class="t-small" title={new Date((e.epoch || atUptime(e.up)) * 1000).toLocaleString()}>{dayClock(e.epoch || atUptime(e.up))}</time>
                 <span class="msg">{tag(e)}{e.text}</span>
               </li>
             ))}

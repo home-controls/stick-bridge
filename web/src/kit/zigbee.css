@@ -1,4 +1,4 @@
-/* Zigbee UI: Zigbee views shared by the apps: link quality, findings, frames, routes, link costs,
+/* Home Controls UI: Zigbee views shared by the apps: link quality, findings, frames, routes, link costs,
    the mesh map and floor plans with coverage. Import after base.css. */
 
 .lqi { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-size: 12.5px; }

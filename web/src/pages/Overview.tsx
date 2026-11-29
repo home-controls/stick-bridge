@@ -5,11 +5,11 @@
 import { useMemo } from "preact/hooks";
 import { RANGES, atUptime, bootEpoch, chartRange, delivery, extraRadios, history, historyLong, lastN, radioAt, radioPick, rttLastMinute, setChartRange, status,
   type ChartRange, type HistCol } from "../store";
-import { LineChart, type XY } from "../chart";
-import { bytes, duration, num } from "../format";
-import { Card, Chip, Empty, KV, Stat } from "../ui";
-import { Icon } from "../icons";
-import { href } from "../route";
+import { LineChart, type XY } from "../kit/chart";
+import { bytes, duration, count as num } from "../kit/format";
+import { Card, Chip, Empty, KV, Seg, Stat } from "../kit/ui";
+import { Icon } from "../kit/icons";
+import { href } from "../kit/route";
 import type { Flow, History, Line, Radio } from "../types";
 import { RadioStatsCard, RadioSwitcher, RadiosRow, radioProblem, radioState, stickName } from "./Radios";
 
@@ -57,13 +57,8 @@ function buckets(h: History, col: HistCol | number[], how: "sum" | "avg" | "max"
 }
 
 function RangePicker() {
-  return (
-    <div class="seg small-seg" role="group" aria-label="Chart range">
-      {(Object.keys(RANGES) as ChartRange[]).map((r) => (
-        <button type="button" aria-pressed={chartRange.value === r} onClick={() => setChartRange(r)}>{RANGES[r].label}</button>
-      ))}
-    </div>
-  );
+  return <Seg label="Chart range" value={chartRange.value} onChange={setChartRange}
+    options={(Object.keys(RANGES) as ChartRange[]).map((r) => ({ v: r, label: RANGES[r].label }))} />;
 }
 
 function HealthRing({ score }: { score: number }) {
@@ -187,7 +182,7 @@ export function Overview() {
         </Card>
       </div>
 
-      <div class="masonry" style={{ marginTop: "16px" }}>
+      <div class="masonry" style={{ marginTop: "var(--space-4)" }}>
         {multi && rs[0] && <RadioStatsCard r={rs[0]} />}
         <Card title={<><Icon name="link" size={18} /> Zigbee2MQTT</>} actions={s.client.connected ? <Chip tone="ok">Connected</Chip> : <Chip tone="bad">Not connected</Chip>}>
           <KV rows={[
@@ -231,7 +226,7 @@ export function Overview() {
           {k.rtt_n ? (
             <div class="buckets">
               {k.rtt_hist.map((v, i) => (
-                <div class="bucket">
+                <div class="bucket t-small">
                   <span class="label">{EDGES[i]}</span>
                   <div class="meter"><i style={{ width: `${(v / Math.max(1, ...k.rtt_hist)) * 100}%` }} /></div>
                   <span class="n">{num(v)}</span>

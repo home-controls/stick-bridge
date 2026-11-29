@@ -4,7 +4,7 @@
 import { computed, signal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import type { AuthState, BridgeEvent, Config, History, Radio, Status, UsbState, ZbDevice } from "./types";
-import { route } from "./route";
+import { route } from "./kit/route";
 
 export const auth = signal<AuthState | null>(null);
 export const status = signal<Status | null>(null);

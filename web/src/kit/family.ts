@@ -1,6 +1,6 @@
-// Where the other Zigbee apps are, for the app menu. Inside Home Assistant a page can ask HA (its
+// Where the other apps are, for the app menu. Inside Home Assistant a page can ask HA (its
 // parent page, same origin, the signed-in admin) which add-ons are installed: that finds Zigbee
-// Studio and Zigbee Sniffer from either of them. The bridge's address is only known to Zigbee
+// Studio, Zigbee Sniffer and Control4 Studio from any of them. The bridge's address is only known to Zigbee
 // Studio, which tells it (and only it, never the bridge's token) at its api/family, read through
 // HA's ingress. Outside HA (the bridge's own page, development) nothing is found.
 
@@ -9,9 +9,10 @@ import type { AppId } from "./shell";
 
 type Links = Partial<Record<AppId, string>>;
 
-const SLUG: Record<"studio" | "sniffer", RegExp> = {
+const SLUG: Record<"studio" | "sniffer" | "control4", RegExp> = {
   studio: /^(?:[0-9a-f]{8}_|local_)?zigbee_studio$/,
   sniffer: /^(?:[0-9a-f]{8}_|local_)?zigbee_sniffer$/,
+  control4: /^(?:[0-9a-f]{8}_|local_)?control4_studio$/,
 };
 
 function hassOf(): any {
@@ -53,9 +54,10 @@ async function discover(): Promise<Links> {
     // a started one before a stopped one (an old install from another store may still be around)
     const pick = (rx: RegExp) =>
       addons.filter((a) => rx.test(a.slug)).sort((a, b) => Number(a.state !== "started") - Number(b.state !== "started"))[0];
-    const studio = pick(SLUG.studio), sniffer = pick(SLUG.sniffer);
+    const studio = pick(SLUG.studio), sniffer = pick(SLUG.sniffer), control4 = pick(SLUG.control4);
     if (studio) out.studio = panelHref("/" + studio.slug) ?? undefined;
     if (sniffer) out.sniffer = panelHref("/" + sniffer.slug) ?? undefined;
+    if (control4) out.control4 = panelHref("/" + control4.slug) ?? undefined;
     if (studio?.state === "started") {
       const info = await hass.callWS({ type: "supervisor/api", endpoint: `/addons/${studio.slug}/info`, method: "get" });
       if (typeof info?.ingress_url === "string") {

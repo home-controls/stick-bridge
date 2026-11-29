@@ -152,8 +152,9 @@ The files keep the `zigbee_eth_bridge` name because bridges check it before inst
 ## License
 
 The code is MIT, see [LICENSE](LICENSE). Third-party parts built into the firmware and their licences
-are listed in [NOTICE.md](NOTICE.md). The Zigbee logo in the dashboard is **not** covered by the MIT
-licence: forks must replace it.
+are listed in [NOTICE.md](NOTICE.md). The dashboard's own logo is the Stick Bridge mark from the shared
+Home Controls UI kit. The Zigbee logo, which the kit's app list also carries for Zigbee Studio and Zigbee
+Sniffer and so is embedded in the dashboard page, is **not** covered by the MIT licence: forks must replace it.
 
 Zigbee and the Zigbee logo are trademarks of the Connectivity Standards Alliance, Thread of the Thread
 Group, Z-Wave of Silicon Labs. This project is not affiliated with or endorsed by any of them.

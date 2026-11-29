@@ -2,12 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, atUptime, awaitReboot, bootEpoch, logText, pollLog, post, radioAt, resetEvents, status, toast, usePoll } from "../store";
-import { bytes, clock, duration, num } from "../format";
+import { bytes, clock, duration, count as num } from "../kit/format";
 import type { DongleFw, DongleModel, FwCatalog, UpdateState, UpdateTrain } from "../types";
-import { Card, Empty, KV, Seg, Stat } from "../ui";
+import { Card, Empty, KV, Seg, Stat } from "../kit/ui";
 import { LogStorage, StoredLog } from "./LogStore";
-import { Icon } from "../icons";
-import { confirmIt } from "../dialog";
+import { Icon } from "../kit/icons";
+import { confirmIt } from "../kit/dialog";
 import { rebootNow } from "../App";
 import { UsbCard, cap, clientOf, stickName } from "./Radios";
 
@@ -98,7 +98,7 @@ function Upload() {
     x.send(f);
   };
   return (
-    <div style={{ marginTop: "12px" }}>
+    <div style={{ marginTop: "var(--space-3)" }}>
       <label class="btn file-btn">
         <Icon name="upload" size={15} /> Upload a file…
         <input type="file" class="sr-only" accept=".bin" onChange={(e) => { const i = e.target as HTMLInputElement; void pick(i.files?.[0]); i.value = ""; }} />
@@ -143,7 +143,7 @@ function Updates() {
         <div class="update-main">
           {u.state === "available" && <>
             <div class="update-head"><span class="chip warn">New</span> <b>Firmware {u.latest}</b> is available{u.latest_prerelease ? " as a release candidate" : ""}{u.date ? ` (${u.date})` : ""} · you have {u.current}</div>
-            {u.notes && <p class="update-notes">{u.notes}</p>}
+            {u.notes && <p class="update-notes t-small">{u.notes}</p>}
           </>}
           {u.rolled_back && <div class="update-head bad-text"><Icon name="alert" size={16} /> Firmware {u.rolled_back} didn't start properly, so the bridge went back to {u.current}.</div>}
           {u.state === "uptodate" && <div class="update-head"><span class="ok-text"><Icon name="check" size={16} /> Up to date</span> <span class="muted">· nothing newer than {u.current} on the {TRAIN_NAME[u.train ?? "stable"]} train</span></div>}
@@ -336,12 +336,12 @@ function FirmwareCatalog({ c, radio, baud, busy, onChange }: { c: FwCatalog; rad
         <thead><tr><th>Build</th><th class="num">Baud</th><th>Flow</th><th class="num">Size</th><th /></tr></thead>
         <tbody>{c.builds.map((b) => (
           <tr class={b.usable ? "" : "muted"}>
-            <td>{fwLabel(c.type)} {b.version}{b.sdk ? <span class="muted small"> SDK {b.sdk}</span> : null}{b.recommended ? <span class="chip ok" style={{ marginLeft: "6px" }}>Recommended</span> : null}
-              {b.vs_current === "newer" ? <span class="chip info" style={{ marginLeft: "6px" }}>Newer</span> : null}
+            <td>{fwLabel(c.type)} {b.version}{b.sdk ? <span class="muted small"> SDK {b.sdk}</span> : null}{b.recommended ? <span class="chip ok gap-left">Recommended</span> : null}
+              {b.vs_current === "newer" ? <span class="chip info gap-left">Newer</span> : null}
               {!b.usable ? <div class="small">Needs RTS/CTS, which this stick doesn't have</div>
                 : b.baud !== baud ? <div class="small muted">Talks at {num(b.baud)} baud: flashing it switches the bridge from {num(baud)}</div> : null}</td>
             <td class="num">{num(b.baud)}</td><td class="mono small">{b.flow}</td><td class="num">{bytes(b.size)}</td>
-            <td class="num"><button type="button" class="btn small-btn" disabled={!b.usable || busy || dl.state === "running"} onClick={() => download(b.name)}>Download</button></td>
+            <td class="num"><button type="button" class="btn small" disabled={!b.usable || busy || dl.state === "running"} onClick={() => download(b.name)}>Download</button></td>
           </tr>))}</tbody>
       </table></div>}
       {dlPct !== null && <div class="progress-wrap"><div class="progress"><i style={{ width: `${dlPct}%` }} /></div><span class="small muted">Downloading {Math.round(dlPct)} %</span></div>}
@@ -365,7 +365,7 @@ function SupportedDongles() {
       {open && (list ? <div class="table-wrap"><table class="data">
         <thead><tr><th>Stick</th><th>Chip</th><th>USB</th><th>Protocol</th><th>Flash here</th></tr></thead>
         <tbody>{list.map((m) => (
-          <tr><td>{m.name}{m.downloaded ? <span class="chip info" style={{ marginLeft: "6px" }}>from git</span> : null}{m.note ? <div class="muted small">{m.note}</div> : null}</td><td>{m.radio}</td>
+          <tr><td>{m.name}{m.downloaded ? <span class="chip info gap-left">from git</span> : null}{m.note ? <div class="muted small">{m.note}</div> : null}</td><td>{m.radio}</td>
             <td class="mono small">{m.usb_id} {m.usb_chip}</td><td>{m.protocol}{m.rtscts_wired ? <span class="muted small"> · RTS/CTS</span> : null}</td>
             <td>{m.flashable ? <span class="ok-text">Yes</span> : <span class="muted">No</span>}</td></tr>))}</tbody>
       </table></div> : <Empty>Loading…</Empty>)}
@@ -403,7 +403,7 @@ function MemoryCard() {
           <tr><td>{n}<div class="muted small">{what}</div></td><td class="num">{bytes(h.free)}</td><td class="num">{bytes(h.min)}</td>
             <td class="num">{bytes(h.largest)}</td><td class="num">{bytes(h.total)}</td></tr>))}</tbody>
       </table></div>
-      <div class="table-wrap" style={{ marginTop: "12px" }}><table class="data">
+      <div class="table-wrap" style={{ marginTop: "var(--space-3)" }}><table class="data">
         <thead><tr><th>Task</th><th>Stack in</th><th class="num">Stack</th><th class="num">Most used</th><th class="num">Least free</th><th style={{ width: "22%" }}>Use</th></tr></thead>
         <tbody>{rows.map((t) => {
           const used = Math.max(0, t.stack - t.min_free), pct = t.stack ? Math.min(100, (used * 100) / t.stack) : 0;

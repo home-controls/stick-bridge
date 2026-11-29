@@ -2,6 +2,10 @@
 
 Each version's notes are what the bridge shows before installing it, so keep them under 500 bytes.
 
+## 2.3.1
+
+The dashboard is on Home Controls UI 2.2.0, the shared look of the Home Controls apps. Stick Bridge has its own logo now, a tree stick with a single leaf, in the header, on the sign-in and loading pages and in the browser tab, instead of the Zigbee logo. Spacing and text sizes follow the kit. The firmware itself is unchanged.
+
 ## 2.3.0
 
 Since 2.1.3: a release train on Settings, Updates (Stable, Release candidates or Custom). Rides out network or Home Assistant stalls up to 20 s instead of dropping Zigbee2MQTT, and the log names who asked for each restart. Preact 11 dashboard; no more "error in recv : 128" log flood. Bridges set up before the rename move to the new update address. CH340/FTDI baud rates rewritten.
