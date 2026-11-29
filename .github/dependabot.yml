@@ -1,5 +1,9 @@
-# Version updates as pull requests (security updates are on in the repository settings too).
-# ESP-IDF and its managed components (dependencies.lock) aren't something Dependabot can update: bump them by hand.
+# Version updates as pull requests, the same shape in every Home Controls repository (docs/CODE_STYLE.md): weekly,
+# grouped, commit subjects "ci: ..." for the workflows and their tools and "deps: ..." for the code's packages. Security
+# updates are on in the repository settings too.
+# Their CI runs on GitHub's hosted runners, never the self-hosted one. ESP-IDF and its managed components
+# (dependencies.lock) aren't something Dependabot can update: bump them by hand. The Home Controls UI kit
+# (web/src/kit/) is copied in by its own sync tool, never by Dependabot.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -12,14 +16,32 @@ updates:
     commit-message:
       prefix: "ci"
 
+  # the Python tools CI runs (Ruff, zizmor), pinned with hashes
+  - package-ecosystem: pip
+    directory: /.github/ci
+    schedule:
+      interval: weekly
+    groups:
+      ci-tools:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
+
   - package-ecosystem: npm
     directory: /web
     schedule:
       interval: weekly
+    open-pull-requests-limit: 5
+    ignore:
+      # the types follow the oldest Node the code runs on (package.json engines), not the newest
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
-      dashboard-build:
+      build:
         dependency-type: development
-      dashboard-runtime:
+        update-types: [minor, patch]
+      runtime:
         dependency-type: production
+        update-types: [minor, patch]
     commit-message:
-      prefix: "web"
+      prefix: "deps"

@@ -13,3 +13,4 @@ build-ota-*/
 *.log
 build-dongle-*/
 release/
+.venv/
