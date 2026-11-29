@@ -63,6 +63,7 @@
       "linter": {
         "rules": {
           "suspicious": {
+            "noThenProperty": "off",
             "noExportsInTest": "off"
           }
         }
