@@ -37,8 +37,9 @@ them into a virtual environment as that file's header says.
 ## Names
 
 - TypeScript and JavaScript: `camelCase` for functions and variables, `PascalCase` for classes, types and components,
-  `UPPER_SNAKE_CASE` for module constants. File names are `kebab-case` (`outlet-dimmer.ts`), or the name of the
-  component or class the file exports (`DevicePage.tsx`); Biome checks this.
+  `UPPER_SNAKE_CASE` for module constants. File names are `kebab-case` (`outlet-dimmer.ts`); a file whose one main
+  export is a component or class takes its name instead (`DevicePage.tsx`), and a file with several exports stays
+  kebab-case. Biome checks that every name is one or the other.
 - Python: `snake_case` for functions, variables and modules, `PascalCase` for classes, `UPPER_SNAKE_CASE` for module
   constants; Ruff checks this. Scripts in `tools/` are `snake_case.py`; Node scripts there are `kebab-case.mjs`.
 - Protocol values are written as on the wire: hex for codes and ids (`0xc25c`), names as the protocol spells them
