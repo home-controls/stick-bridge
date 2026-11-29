@@ -13,8 +13,8 @@ are all welcome.
 
 1. Branch from `main` (`fix-…`, `feature-…`, `docs-…`), or fork the repository.
 2. Open a pull request against `main`. Fill in the template, especially **how you tested it**.
-3. CI has to pass: host tests (ASan + UBSan), the dashboard build check, version/changelog/workflow
-   checks and the firmware build.
+3. CI has to pass: `Web page: lint, types, build`, `C: host tests (ASan + UBSan)`, `Firmware` and
+   `Repository: version, lint, workflows, privacy` (what each checks: [docs/CODE_STYLE.md](docs/CODE_STYLE.md#this-repository)).
 4. The maintainer reviews it and merges it (squash merge, so the PR title becomes the commit message).
 
 Pull requests from forks run CI on GitHub's own runners, and only after the maintainer approves the run.
@@ -28,12 +28,18 @@ for the firmware, Node 24 for the dashboard, and a C compiler with zlib for the 
 # host tests: the ESP-free cores (decoders, flashers, log store, radios) with ASan + UBSan
 python3 test/host/run_all.py
 
-# the dashboard: type check, bundle and inline it into the firmware's page
-cd web && npm ci --ignore-scripts && npm run build && cd ..
+# the dashboard: lint (Biome), type check, bundle and inline it into the firmware's page
+cd web && npm ci --ignore-scripts && npm run check && cd ..
+
+# the Python tools and tests: lint and format check (Ruff, the version CI pins)
+uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .
 
 # the firmware
 idf.py build
 ```
+
+How code is written and formatted, and every check CI runs: [docs/CODE_STYLE.md](docs/CODE_STYLE.md).
+`npm run format` in `web/` and `uvx ruff@0.17.6 check --fix . && uvx ruff@0.17.6 format .` fix most findings.
 
 Details (hardware, flashing over USB, the mock bridge for UI work without a board, OTA test builds) are
 in [docs/TECHNICAL.md](docs/TECHNICAL.md).

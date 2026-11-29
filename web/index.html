@@ -8,9 +8,9 @@
     <link rel="icon" href="data:," /><!-- the Stick Bridge mark, set from the bundle by main.tsx -->
     <script>
       try {
-        var t = localStorage.getItem("zb.theme");
+        const t = localStorage.getItem("zb.theme");
         if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-      } catch (e) {}
+      } catch {}
     </script>
   </head>
   <body>

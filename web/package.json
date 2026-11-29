@@ -1,18 +1,22 @@
 {
-  "name": "zigbee-eth-bridge-web",
+  "name": "stick-bridge-web",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node src/kit/check.mjs && tsc --noEmit && vite build && node ../tools/inline_web.mjs dist/index.html ../main/web/index.html",
-    "check": "tsc --noEmit"
+    "lint": "biome ci ..",
+    "format": "biome check --write ..",
+    "typecheck": "tsc --noEmit",
+    "build": "node src/kit/check.mjs && vite build && node ../tools/inline-web.mjs dist/index.html ../main/web/index.html",
+    "check": "npm run lint && npm run typecheck && npm run build"
   },
   "dependencies": {
     "@preact/signals": "2.11.4",
     "preact": "11.2.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@preact/preset-vite": "2.10.6",
     "typescript": "7.0.2",
     "vite": "8.3.8"

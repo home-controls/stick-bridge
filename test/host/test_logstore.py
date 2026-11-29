@@ -6,10 +6,11 @@ a reader lapped by the writer), then checks the line stamps against Python's own
 
   python test_logstore.py
 """
+
 import random
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -29,9 +30,24 @@ def wsl(*args: str, check=True) -> subprocess.CompletedProcess:
 
 
 def build() -> None:
-    r = wsl("gcc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
-            "-fno-sanitize-recover=all", "-I", wsl_path(MAIN), wsl_path(HERE / "logstore_harness.c"),
-            wsl_path(MAIN / "logstore_core.c"), "-o", EXE, check=False)
+    r = wsl(
+        "gcc",
+        "-std=c11",
+        "-O1",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsanitize=address,undefined",
+        "-fno-sanitize-recover=all",
+        "-I",
+        wsl_path(MAIN),
+        wsl_path(HERE / "logstore_harness.c"),
+        wsl_path(MAIN / "logstore_core.c"),
+        "-o",
+        EXE,
+        check=False,
+    )
     if r.returncode:
         print(r.stdout, r.stderr)
         sys.exit("build failed")
@@ -52,7 +68,7 @@ def main() -> int:
         line = f"I ({ms}) t: x"
         out = wsl(EXE, "stamp", str(boot), line).stdout
         t = boot + ms
-        want = datetime.fromtimestamp(t // 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + f".{t % 1000:03d}Z {line}\n"
+        want = datetime.fromtimestamp(t // 1000, UTC).strftime("%Y-%m-%dT%H:%M:%S") + f".{t % 1000:03d}Z {line}\n"
         if out != want:
             bad += 1
             print("stamp mismatch:", repr(out), repr(want))

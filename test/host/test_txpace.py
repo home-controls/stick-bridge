@@ -7,6 +7,7 @@ nothing is lost or reordered.
 
   python test_txpace.py
 """
+
 import subprocess
 import sys
 from pathlib import Path
@@ -28,9 +29,23 @@ def wsl(*args: str) -> subprocess.CompletedProcess:
 
 
 def main() -> int:
-    r = wsl("gcc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
-            "-fno-sanitize-recover=all", "-I", wsl_path(MAIN), wsl_path(HERE / "txpace_harness.c"),
-            wsl_path(MAIN / "txpace_core.c"), "-o", EXE)
+    r = wsl(
+        "gcc",
+        "-std=c11",
+        "-O1",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsanitize=address,undefined",
+        "-fno-sanitize-recover=all",
+        "-I",
+        wsl_path(MAIN),
+        wsl_path(HERE / "txpace_harness.c"),
+        wsl_path(MAIN / "txpace_core.c"),
+        "-o",
+        EXE,
+    )
     if r.returncode:
         print(r.stdout, r.stderr)
         return 1

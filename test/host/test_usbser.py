@@ -5,6 +5,7 @@ USB strings, and detection of ASH, ZNP, deCONZ, ZiGate and Spinel frames (not ra
 
   python test_usbser.py
 """
+
 import subprocess
 import sys
 from pathlib import Path
@@ -26,9 +27,25 @@ def wsl(*args: str) -> subprocess.CompletedProcess:
 
 
 def main() -> int:
-    r = wsl("gcc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
-            "-fno-sanitize-recover=all", "-I", wsl_path(MAIN), wsl_path(HERE / "usbser_harness.c"),
-            wsl_path(MAIN / "usbser_core.c"), wsl_path(MAIN / "dongles.c"), wsl_path(MAIN / "protodetect.c"), "-o", EXE)
+    r = wsl(
+        "gcc",
+        "-std=c11",
+        "-O1",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsanitize=address,undefined",
+        "-fno-sanitize-recover=all",
+        "-I",
+        wsl_path(MAIN),
+        wsl_path(HERE / "usbser_harness.c"),
+        wsl_path(MAIN / "usbser_core.c"),
+        wsl_path(MAIN / "dongles.c"),
+        wsl_path(MAIN / "protodetect.c"),
+        "-o",
+        EXE,
+    )
     if r.returncode:
         print(r.stdout, r.stderr)
         return 1

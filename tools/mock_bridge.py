@@ -11,9 +11,13 @@ radio 3 a Thread stick not set up yet, radio 4 free. The default is one stick on
   POST /api/mock/client {"radio": n}   a client connects (the radio is set up)
   POST /api/mock/error {"radio": n, "error": "..."}   set or clear a radio's error
 """
+
 import hashlib
 import os
 import sys
+import time
+from datetime import UTC
+from datetime import datetime as _dt
 from pathlib import Path
 
 from aiohttp import web
@@ -23,10 +27,21 @@ sys.path.insert(0, str(SIM_DIR))
 import adapter_sim  # noqa: E402
 
 sim = adapter_sim.AdapterSim()
-sim.cfg.update({"update_url": "https://github.com/home-controls/stick-bridge/releases/latest/download/manifest.json", "update_auto": True,
-                "update_train": "stable",
-                "tx_chunk": 64, "tx_gap_us": 300, "xoff_honor": True, "xoff_max_ms": 20, "hw_flow": False,
-                "fw_repo": "Nerivec/silabs-firmware-builder", "fw_prerelease": True, "role": "zigbee"})
+sim.cfg.update(
+    {
+        "update_url": "https://github.com/home-controls/stick-bridge/releases/latest/download/manifest.json",
+        "update_auto": True,
+        "update_train": "stable",
+        "tx_chunk": 64,
+        "tx_gap_us": 300,
+        "xoff_honor": True,
+        "xoff_max_ms": 20,
+        "hw_flow": False,
+        "fw_repo": "Nerivec/silabs-firmware-builder",
+        "fw_prerelease": True,
+        "role": "zigbee",
+    }
+)
 # Example LAN addresses (the README's): the bridge at .50, Home Assistant (where Zigbee2MQTT connects from) at .10
 HA_IP = "192.168.1.10"
 sim.cfg.update({"ip": "192.168.1.50", "allow": HA_IP})
@@ -40,10 +55,22 @@ for d in sim.devs:
     if d.get("ieee", "").startswith("0x") and len(d["ieee"]) == 18:
         d["ieee"] = d["ieee"][:8] + hashlib.sha256(_IEEE_KEY + d["ieee"].encode()).hexdigest()[:10]
 
-DONGLE_ID = {"usb_chip": "CP210x", "model": "sonoff_dongle-pmg24", "model_name": "SONOFF Dongle Plus MG24", "radio": "EFR32MG24",
-             "family": "Silicon Labs", "protocol": "EmberZNet (EZSP)", "protocol_detected": True, "z2m_adapter": "ember",
-             "model_baud": 115200, "rtscts_wired": False, "bootloader_entry": "DTR/RTS reset", "fw_board": "sonoff_dongle-pmg24",
-             "flashable": True, "note": "Software flow control only (no RTS/CTS)"}
+DONGLE_ID = {
+    "usb_chip": "CP210x",
+    "model": "sonoff_dongle-pmg24",
+    "model_name": "SONOFF Dongle Plus MG24",
+    "radio": "EFR32MG24",
+    "family": "Silicon Labs",
+    "protocol": "EmberZNet (EZSP)",
+    "protocol_detected": True,
+    "z2m_adapter": "ember",
+    "model_baud": 115200,
+    "rtscts_wired": False,
+    "bootloader_entry": "DTR/RTS reset",
+    "fw_board": "sonoff_dongle-pmg24",
+    "flashable": True,
+    "note": "Software flow control only (no RTS/CTS)",
+}
 
 
 # ---------------------------------------------------------------- radios (2.0: automatic, up to 4)
@@ -53,20 +80,65 @@ MULTI = RADIOS > 1
 ROLE_NAME = {"zigbee": "Zigbee", "zha": "ZHA", "thread": "Thread", "zwave": "Z-Wave"}
 # Made-up serial numbers (never real ones)
 STICK_KINDS = {
-    "mg24": {"usb_id": "10c4:ea60", "manufacturer": "SONOFF", "product": "SONOFF Dongle Plus MG24", "usb_chip": "CP210x",
-             "model": "sonoff_dongle-pmg24", "model_name": "SONOFF Dongle Plus MG24", "family": "Silicon Labs",
-             "protocol": "EmberZNet (EZSP)", "protocol_detected": True, "z2m_adapter": "ember", "fw_running": "", "baud": 115200},
-    "thread": {"usb_id": "10c4:ea60", "manufacturer": "SONOFF", "product": "SONOFF Dongle Plus MG24", "usb_chip": "CP210x",
-               "model": "sonoff_dongle-pmg24", "model_name": "SONOFF Dongle Plus MG24", "family": "Silicon Labs",
-               "protocol": "OpenThread RCP (Spinel)", "protocol_detected": True, "z2m_adapter": "",
-               "fw_running": "SL-OPENTHREAD/2.6.1.0_GitHub-1fceb225b; EFR32; Nov 20 2026 10:11:12", "baud": 460800, "role": "thread"},
-    "dongle-p": {"usb_id": "10c4:ea60", "manufacturer": "SONOFF", "product": "SONOFF Zigbee 3.0 USB Dongle Plus", "usb_chip": "CP210x",
-                 "model": "sonoff_zbdongle-p", "model_name": "SONOFF ZBDongle-P", "family": "Texas Instruments",
-                 "protocol": "Z-Stack (ZNP)", "protocol_detected": True, "z2m_adapter": "zstack",
-                 "fw_running": "Z-Stack 3.x.0 build 20240710", "baud": 115200, "role": "zha"},
-    "zwave": {"usb_id": "1a86:55d4", "manufacturer": "Zooz", "product": "ZST39 800 Long Range", "usb_chip": "CH9102",
-              "model": "zooz_zst39", "model_name": "Zooz ZST39 LR", "family": "Silicon Labs", "protocol": "Z-Wave Serial API",
-              "protocol_detected": True, "z2m_adapter": "", "fw_running": "", "baud": 115200, "role": "zwave"},
+    "mg24": {
+        "usb_id": "10c4:ea60",
+        "manufacturer": "SONOFF",
+        "product": "SONOFF Dongle Plus MG24",
+        "usb_chip": "CP210x",
+        "model": "sonoff_dongle-pmg24",
+        "model_name": "SONOFF Dongle Plus MG24",
+        "family": "Silicon Labs",
+        "protocol": "EmberZNet (EZSP)",
+        "protocol_detected": True,
+        "z2m_adapter": "ember",
+        "fw_running": "",
+        "baud": 115200,
+    },
+    "thread": {
+        "usb_id": "10c4:ea60",
+        "manufacturer": "SONOFF",
+        "product": "SONOFF Dongle Plus MG24",
+        "usb_chip": "CP210x",
+        "model": "sonoff_dongle-pmg24",
+        "model_name": "SONOFF Dongle Plus MG24",
+        "family": "Silicon Labs",
+        "protocol": "OpenThread RCP (Spinel)",
+        "protocol_detected": True,
+        "z2m_adapter": "",
+        "fw_running": "SL-OPENTHREAD/2.6.1.0_GitHub-1fceb225b; EFR32; Nov 20 2026 10:11:12",
+        "baud": 460800,
+        "role": "thread",
+    },
+    "dongle-p": {
+        "usb_id": "10c4:ea60",
+        "manufacturer": "SONOFF",
+        "product": "SONOFF Zigbee 3.0 USB Dongle Plus",
+        "usb_chip": "CP210x",
+        "model": "sonoff_zbdongle-p",
+        "model_name": "SONOFF ZBDongle-P",
+        "family": "Texas Instruments",
+        "protocol": "Z-Stack (ZNP)",
+        "protocol_detected": True,
+        "z2m_adapter": "zstack",
+        "fw_running": "Z-Stack 3.x.0 build 20240710",
+        "baud": 115200,
+        "role": "zha",
+    },
+    "zwave": {
+        "usb_id": "1a86:55d4",
+        "manufacturer": "Zooz",
+        "product": "ZST39 800 Long Range",
+        "usb_chip": "CH9102",
+        "model": "zooz_zst39",
+        "model_name": "Zooz ZST39 LR",
+        "family": "Silicon Labs",
+        "protocol": "Z-Wave Serial API",
+        "protocol_detected": True,
+        "z2m_adapter": "",
+        "fw_running": "",
+        "baud": 115200,
+        "role": "zwave",
+    },
 }
 SERIAL_N = [0]
 
@@ -81,13 +153,12 @@ def make_stick(kind, hub_port):
 
 sim.cfg.update({"usb_fs_only": True})
 # radio 0's port/allow/baud/role are the flat config fields; LINKS[0] holds its name, gen and set-up flag
-LINKS = [{"index": i, "name": "", "tcp_port": 6638 + i, "allow": HA_IP, "baud": 115200, "role": "zigbee", "gen": 1, "set_up": False}
-         for i in range(RADIO_MAX)]
-STICKS = {i: None for i in range(RADIO_MAX)}
-SAVED = {i: None for i in range(RADIO_MAX)}
-CLIENT = {i: False for i in range(RADIO_MAX)}  # radio 0's client is the simulator's
-OPEN_T = {i: 0.0 for i in range(RADIO_MAX)}
-ERRORS = {i: "" for i in range(RADIO_MAX)}
+LINKS = [{"index": i, "name": "", "tcp_port": 6638 + i, "allow": HA_IP, "baud": 115200, "role": "zigbee", "gen": 1, "set_up": False} for i in range(RADIO_MAX)]
+STICKS = dict.fromkeys(range(RADIO_MAX))
+SAVED = dict.fromkeys(range(RADIO_MAX))
+CLIENT = dict.fromkeys(range(RADIO_MAX), False)  # radio 0's client is the simulator's
+OPEN_T = dict.fromkeys(range(RADIO_MAX), 0.0)
+ERRORS = dict.fromkeys(range(RADIO_MAX), "")
 
 STICKS[0] = make_stick("mg24", 1 if MULTI else 0)
 LINKS[0]["set_up"] = True
@@ -104,10 +175,10 @@ for i, k in STICKS.items():
 
 def link(i):
     """A radio's link with radio 0's flat fields folded in."""
-    l = dict(LINKS[i])
+    lk = dict(LINKS[i])
     if i == 0:
-        l.update(tcp_port=sim.cfg["tcp_port"], allow=sim.cfg["allow"], baud=sim.cfg["baud"], role=sim.cfg.get("role", "zigbee"))
-    return l
+        lk.update(tcp_port=sim.cfg["tcp_port"], allow=sim.cfg["allow"], baud=sim.cfg["baud"], role=sim.cfg.get("role", "zigbee"))
+    return lk
 
 
 def shown(i):
@@ -143,22 +214,46 @@ def radios_status(s):
     for i in range(RADIO_MAX):
         if not shown(i):
             continue
-        l, k = link(i), STICKS[i]
+        lk, k = link(i), STICKS[i]
         connected = client_on(i, s)
         rate_in = (212, 96, 0, 0)[i] if connected else 0
         rate_out = (140, 61, 0, 0)[i] if connected else 0
-        out.append({
-            "index": i, "state": radio_state(i), "set_up": l["set_up"], "error": ERRORS[i], "gen": l["gen"],
-            "name": l["name"] or ROLE_NAME[l["role"]], "role": l["role"], "tcp_port": l["tcp_port"], "allowed": l["allow"], "baud": l["baud"],
-            "stick": {"present": bool(k), "open": bool(k) and radio_state(i) in ("ready", "flashing"), "since": 120,
-                      **({kk: vv for kk, vv in k.items() if kk not in ("baud", "role")} if k else {})},
-            "saved_stick": SAVED[i],
-            "client": {"connected": connected, "ip": HA_IP if connected else "", "port": 40000 + i, "since": 300},
-            "counters": {"bytes_in": 812345 // (i + 1) if k else 0, "bytes_out": 501234 // (i + 1) if k else 0, "bps_in": rate_in, "bps_out": rate_out,
-                         "clients_accepted": 3 if l["set_up"] else 0, "clients_refused": 1 if i == 1 else 0,
-                         "client_drops": 1 if l["set_up"] else 0, "dropped_no_client": 0 if l["set_up"] else 2048, "dropped_overflow": 0,
-                         "tx_errors": 0, "attach": 1 if SAVED[i] else 0, "detach": 0 if k or not SAVED[i] else 1},
-        })
+        out.append(
+            {
+                "index": i,
+                "state": radio_state(i),
+                "set_up": lk["set_up"],
+                "error": ERRORS[i],
+                "gen": lk["gen"],
+                "name": lk["name"] or ROLE_NAME[lk["role"]],
+                "role": lk["role"],
+                "tcp_port": lk["tcp_port"],
+                "allowed": lk["allow"],
+                "baud": lk["baud"],
+                "stick": {
+                    "present": bool(k),
+                    "open": bool(k) and radio_state(i) in ("ready", "flashing"),
+                    "since": 120,
+                    **({kk: vv for kk, vv in k.items() if kk not in ("baud", "role")} if k else {}),
+                },
+                "saved_stick": SAVED[i],
+                "client": {"connected": connected, "ip": HA_IP if connected else "", "port": 40000 + i, "since": 300},
+                "counters": {
+                    "bytes_in": 812345 // (i + 1) if k else 0,
+                    "bytes_out": 501234 // (i + 1) if k else 0,
+                    "bps_in": rate_in,
+                    "bps_out": rate_out,
+                    "clients_accepted": 3 if lk["set_up"] else 0,
+                    "clients_refused": 1 if i == 1 else 0,
+                    "client_drops": 1 if lk["set_up"] else 0,
+                    "dropped_no_client": 0 if lk["set_up"] else 2048,
+                    "dropped_overflow": 0,
+                    "tx_errors": 0,
+                    "attach": 1 if SAVED[i] else 0,
+                    "detach": 0 if k or not SAVED[i] else 1,
+                },
+            }
+        )
     return out
 
 
@@ -169,8 +264,7 @@ def usb_state():
     for i, k in STICKS.items():
         if k:
             devs.append({"addr": 2 + i, "hub_port": k["hub_port"], "hub": False, "speed": "full", "usb_id": k["usb_id"], "product": k["product"], "radio": i})
-    return {"fs_only": sim.cfg["usb_fs_only"], "fs_forced": sim.cfg["usb_fs_only"], "reforces": 0, "refused": 0,
-            "radio_max": RADIO_MAX, "devices": devs}
+    return {"fs_only": sim.cfg["usb_fs_only"], "fs_forced": sim.cfg["usb_fs_only"], "reforces": 0, "refused": 0, "radio_max": RADIO_MAX, "devices": devs}
 
 
 def radio_index(x):
@@ -261,40 +355,84 @@ async def mock_error(r):
 
 def config_view():
     c = dict(sim.cfg)
-    c["radios"] = [{**{k: v for k, v in link(i).items()}, "shown": shown(i)} for i in range(RADIO_MAX)]
+    c["radios"] = [{**link(i), "shown": shown(i)} for i in range(RADIO_MAX)]
     return c
 
 
 def status_with_flow():
     s = sim.status()
     c = sim.cfg
-    s["counters"]["flow"] = {"xon_rx": 7, "xoff_rx": 7, "xoff_now": False, "xoff_pauses": 5, "xoff_timeouts": 0,
-                             "xoff_pause_avg_ms": 1.8, "xoff_pause_max_ms": 4.2, "writes": 5210, "chunks": 5388,
-                             "paced": 241, "pace_avg_us": 1180, "pace_max_us": 1702, "write_max_ms": 6.4,
-                             "write_errors": 0, "queue_hwm": 312, "chunk": c["tx_chunk"], "gap_us": c["tx_gap_us"],
-                             "xoff_honor": c["xoff_honor"], "xoff_max_ms": c["xoff_max_ms"]}
+    s["counters"]["flow"] = {
+        "xon_rx": 7,
+        "xoff_rx": 7,
+        "xoff_now": False,
+        "xoff_pauses": 5,
+        "xoff_timeouts": 0,
+        "xoff_pause_avg_ms": 1.8,
+        "xoff_pause_max_ms": 4.2,
+        "writes": 5210,
+        "chunks": 5388,
+        "paced": 241,
+        "pace_avg_us": 1180,
+        "pace_max_us": 1702,
+        "write_max_ms": 6.4,
+        "write_errors": 0,
+        "queue_hwm": 312,
+        "chunk": c["tx_chunk"],
+        "gap_us": c["tx_gap_us"],
+        "xoff_honor": c["xoff_honor"],
+        "xoff_max_ms": c["xoff_max_ms"],
+    }
     s["dongle"].update(DONGLE_ID)
     s["client"]["ip"] = HA_IP
     s["sys"].update(psram_total=33554432, psram_free=33100000, psram_min=33000000)
     # this dongle has no CTS wire (DONGLE_ID's note), so CTS reads off in every sample
-    s["counters"]["line"] = {"known": True, "cts_now": False, "hw_flow": c["hw_flow"], "samples": 41230, "cts_off": 41230,
-                             "cts_drops": 0, "status_polls": 4123, "hold_cts": 0, "hold_xon": 0, "err_framing": 0,
-                             "err_hw_overrun": 2, "err_queue_overrun": 0, "err_parity": 0, "err_break": 0,
-                             "in_queue_max": 118, "out_queue_max": 64, "poll_fail": 0, "hw_auto_off": 0}
+    s["counters"]["line"] = {
+        "known": True,
+        "cts_now": False,
+        "hw_flow": c["hw_flow"],
+        "samples": 41230,
+        "cts_off": 41230,
+        "cts_drops": 0,
+        "status_polls": 4123,
+        "hold_cts": 0,
+        "hold_xon": 0,
+        "err_framing": 0,
+        "err_hw_overrun": 2,
+        "err_queue_overrun": 0,
+        "err_parity": 0,
+        "err_break": 0,
+        "in_queue_max": 118,
+        "out_queue_max": 64,
+        "poll_fail": 0,
+        "hw_auto_off": 0,
+    }
     s["radios"] = radios_status(s)
     s["dongle"]["fw_running"] = "EmberZNet 9.1.1.0 (EZSP v18)"
     return s
+
+
 LOG = "".join(f"I ({i * 137}) web: mock line {i} with °C and a long tail to see wrapping on a narrow screen\n" for i in range(40))
 
 
 async def state(_r):
-    return web.json_response({"setup_required": False, "authed": True, "locked": False, "api_token_set": True,
-                              "api": "zbbridge/1", "version": "1.0.7", "hostname": "zigbee-eth-bridge"})
+    return web.json_response(
+        {
+            "setup_required": False,
+            "authed": True,
+            "locked": False,
+            "api_token_set": True,
+            "api": "zbbridge/1",
+            "version": "1.0.7",
+            "hostname": "zigbee-eth-bridge",
+        }
+    )
 
 
 def answer(fn):
     async def h(_r):
         return web.json_response(fn())
+
     return h
 
 
@@ -306,11 +444,13 @@ def event_radio(e):
 
 
 if MULTI:
-    for lv, txt, rad in ((0, "USB hub on J3 (4 ports, full speed)", -1),
-                         (0, "Radio 2: stick SONOFF ZBDongle-P on hub port 2, Z-Stack (ZNP) detected, role ZHA", 1),
-                         (0, f"Radio 2: client connected from {HA_IP}", 1),
-                         (1, "Radio 2: client dropped (no data for 60 s), reconnected", 1),
-                         (0, "Radio 3: stick SONOFF Dongle Plus MG24 on hub port 3, OpenThread RCP (Spinel) detected, role Thread", 2)):
+    for lv, txt, rad in (
+        (0, "USB hub on J3 (4 ports, full speed)", -1),
+        (0, "Radio 2: stick SONOFF ZBDongle-P on hub port 2, Z-Stack (ZNP) detected, role ZHA", 1),
+        (0, f"Radio 2: client connected from {HA_IP}", 1),
+        (1, "Radio 2: client dropped (no data for 60 s), reconnected", 1),
+        (0, "Radio 3: stick SONOFF Dongle Plus MG24 on hub port 3, OpenThread RCP (Spinel) detected, role Thread", 2),
+    ):
         sim.event(lv, txt)
         sim.events[-1]["radio"] = rad
 
@@ -359,10 +499,10 @@ async def config_post(r):
                     return web.json_response({"error": f"Radio {i + 1}: TCP port {port} is already used by radio {j + 1}"}, status=400)
         for x in radios:
             i = x["index"]
-            l = new[i]
+            lk = new[i]
             if i == 0:
-                sim.cfg.update(tcp_port=l["tcp_port"], allow=l["allow"], baud=l["baud"], role=l["role"])
-            LINKS[i].update({k: l[k] for k in ("name", "tcp_port", "allow", "baud", "role")})
+                sim.cfg.update(tcp_port=lk["tcp_port"], allow=lk["allow"], baud=lk["baud"], role=lk["role"])
+            LINKS[i].update({k: lk[k] for k in ("name", "tcp_port", "allow", "baud", "role")})
             bump(i)
     sim.cfg.update({k: v for k, v in body.items() if k in sim.cfg})
     after = config_view()
@@ -370,9 +510,21 @@ async def config_post(r):
     return web.json_response({**after, "reboot_required": reboot})
 
 
-UPD = {"state": "available", "current": "2.1.3", "latest": "2.2.0", "notes": "Release candidates, a quieter log, rewritten baud rates.",
-       "date": "2026-11-28", "size": 1137000, "done": 0, "md5": "0" * 32, "sha256": "f" * 64, "checked_ago": 42, "error": "",
-       "source": sim.cfg.get("update_url", ""), "auto": True}
+UPD = {
+    "state": "available",
+    "current": "2.1.3",
+    "latest": "2.2.0",
+    "notes": "Release candidates, a quieter log, rewritten baud rates.",
+    "date": "2026-11-28",
+    "size": 1137000,
+    "done": 0,
+    "md5": "0" * 32,
+    "sha256": "f" * 64,
+    "checked_ago": 42,
+    "error": "",
+    "source": sim.cfg.get("update_url", ""),
+    "auto": True,
+}
 # what each train offers in the mock (the real bridge reads GitHub)
 TRAIN_LATEST = {"stable": ("2.2.0", False), "rc": ("2.3.0-rc1", True), "custom": ("2.2.0", False)}
 
@@ -380,10 +532,19 @@ TRAIN_LATEST = {"stable": ("2.2.0", False), "rc": ("2.3.0-rc1", True), "custom":
 async def update_get(_r):
     train = sim.cfg.get("update_train", "stable")
     latest, pre = TRAIN_LATEST.get(train, TRAIN_LATEST["stable"])
-    UPD.update({"train": train, "latest_prerelease": pre,
-                "source": sim.cfg["update_url"] if train == "custom" else
-                ("https://github.com/home-controls/stick-bridge/releases" if train == "rc" else
-                 "https://github.com/home-controls/stick-bridge/releases/latest/download/manifest.json")})
+    UPD.update(
+        {
+            "train": train,
+            "latest_prerelease": pre,
+            "source": sim.cfg["update_url"]
+            if train == "custom"
+            else (
+                "https://github.com/home-controls/stick-bridge/releases"
+                if train == "rc"
+                else "https://github.com/home-controls/stick-bridge/releases/latest/download/manifest.json"
+            ),
+        }
+    )
     if UPD["state"] in ("available", "uptodate") and UPD["latest"] != latest:
         UPD["latest"] = latest
         UPD["notes"] = ("Release candidate 1 of 2.3.0, for testing. " if pre else "") + "Release candidates, a quieter log, rewritten baud rates."
@@ -400,15 +561,21 @@ async def update_install(_r):
     return web.json_response({"ok": True})
 
 
-import hashlib  # noqa: E402
-import time  # noqa: E402
-
-DFW = {"max_size": 2093056, "baud": 115200, "busy": False, "dongle": True, "z2m_connected": True, "radio": 0,
-       "current": "EmberZNet 9.1.1.0 (EZSP v18)", "image": None, "flash": {"state": "idle"}}
+DFW = {
+    "max_size": 2093056,
+    "baud": 115200,
+    "busy": False,
+    "dongle": True,
+    "z2m_connected": True,
+    "radio": 0,
+    "current": "EmberZNet 9.1.1.0 (EZSP v18)",
+    "image": None,
+    "flash": {"state": "idle"},
+}
 FLASH_T0 = [0.0]
 B = "sonoff_dongle-pmg24_zigbee_ncp_2026.6.2_9.1.2_460800_"
-CATS = {}    # radio -> its own last check
-CAT_T = {}   # radio -> [check started, download started]
+CATS = {}  # radio -> its own last check
+CAT_T = {}  # radio -> [check started, download started]
 DL = {"state": "idle", "radio": 0, "name": "", "done": 0, "total": 0, "error": ""}  # one download at a time
 
 
@@ -423,11 +590,22 @@ def cat_for(i):
         kind = stick_kind(i)
         k = STICKS.get(i) or {}
         repo = "Koenkk/Z-Stack-firmware" if kind == "ti" else sim.cfg.get("fw_repo", "")
-        CATS[i] = {"radio": i, "checking": False, "checked": 0, "checked_ago": -1, "error": "", "repo": repo, "release": "",
-                   "prerelease": False, "board": k.get("model", ""), "model": k.get("model_name", ""),
-                   "type": {"ti": "coordinator", "thread": "openthread_rcp"}.get(kind, "zigbee_ncp"),
-                   "current": "9.1.1.0" if i == 0 else "", "builds": [],
-                   "dongle_list": {"status": "12 sticks (2026-11-20)", "count": 12, "fetched_ago": 3600}}
+        CATS[i] = {
+            "radio": i,
+            "checking": False,
+            "checked": 0,
+            "checked_ago": -1,
+            "error": "",
+            "repo": repo,
+            "release": "",
+            "prerelease": False,
+            "board": k.get("model", ""),
+            "model": k.get("model_name", ""),
+            "type": {"ti": "coordinator", "thread": "openthread_rcp"}.get(kind, "zigbee_ncp"),
+            "current": "9.1.1.0" if i == 0 else "",
+            "builds": [],
+            "dongle_list": {"status": "12 sticks (2026-11-20)", "count": 12, "fetched_ago": 3600},
+        }
         if kind == "zwave":
             CATS[i]["error"] = "No firmware updates through the bridge for this stick"
         CAT_T[i] = [0.0, 0.0]
@@ -441,19 +619,64 @@ def cat_tick(i):
     if c["checking"] and time.time() - CAT_T[i][0] > 2:
         kind = stick_kind(i)
         if kind == "ti":
-            builds = [{"name": "CC1352P2_CC2652P_launchpad_coordinator_20250321.zip", "version": "20250321", "sdk": "", "baud": 115200,
-                       "flow": "none", "size": 180224, "sha256": "c" * 64, "usable": True, "recommended": True, "vs_current": "newer"}]
+            builds = [
+                {
+                    "name": "CC1352P2_CC2652P_launchpad_coordinator_20250321.zip",
+                    "version": "20250321",
+                    "sdk": "",
+                    "baud": 115200,
+                    "flow": "none",
+                    "size": 180224,
+                    "sha256": "c" * 64,
+                    "usable": True,
+                    "recommended": True,
+                    "vs_current": "newer",
+                }
+            ]
             rel = "Z-Stack_3.x.0_coordinator_20250321"
         elif kind == "thread":
-            builds = [{"name": "sonoff_dongle-pmg24_openthread_rcp_2.6.1.0_GitHub-1fceb225b_460800_sw_flow.gbl", "version": "2.6.1.0",
-                       "sdk": "2026.6.2", "baud": 460800, "flow": "sw_flow", "size": 210144, "sha256": "d" * 64, "usable": True,
-                       "recommended": True, "vs_current": "same"}]
+            builds = [
+                {
+                    "name": "sonoff_dongle-pmg24_openthread_rcp_2.6.1.0_GitHub-1fceb225b_460800_sw_flow.gbl",
+                    "version": "2.6.1.0",
+                    "sdk": "2026.6.2",
+                    "baud": 460800,
+                    "flow": "sw_flow",
+                    "size": 210144,
+                    "sha256": "d" * 64,
+                    "usable": True,
+                    "recommended": True,
+                    "vs_current": "same",
+                }
+            ]
             rel = "v2026.6.2"
         else:
-            builds = [{"name": B + "sw_flow.gbl", "version": "9.1.2", "sdk": "2026.6.2", "baud": 460800, "flow": "sw_flow", "size": 270232,
-                       "sha256": "a" * 64, "usable": True, "recommended": True, "vs_current": "newer"},
-                      {"name": B + "hw_flow.gbl", "version": "9.1.2", "sdk": "2026.6.2", "baud": 460800, "flow": "hw_flow", "size": 270232,
-                       "sha256": "b" * 64, "usable": False, "recommended": False, "vs_current": "newer"}]
+            builds = [
+                {
+                    "name": B + "sw_flow.gbl",
+                    "version": "9.1.2",
+                    "sdk": "2026.6.2",
+                    "baud": 460800,
+                    "flow": "sw_flow",
+                    "size": 270232,
+                    "sha256": "a" * 64,
+                    "usable": True,
+                    "recommended": True,
+                    "vs_current": "newer",
+                },
+                {
+                    "name": B + "hw_flow.gbl",
+                    "version": "9.1.2",
+                    "sdk": "2026.6.2",
+                    "baud": 460800,
+                    "flow": "hw_flow",
+                    "size": 270232,
+                    "sha256": "b" * 64,
+                    "usable": False,
+                    "recommended": False,
+                    "vs_current": "newer",
+                },
+            ]
             rel = "v2026.6.2-pre1"
         c.update(checking=False, checked_ago=0, release=rel, prerelease=kind == "ember", builds=builds)
     if DL["state"] == "running" and DL["radio"] in CAT_T:
@@ -461,9 +684,20 @@ def cat_tick(i):
         DL["done"] = min(DL["total"], int(DL["total"] * t / 4))
         if t >= 4:
             DL["state"] = "done"
-            DFW["image"] = {"name": DL["name"], "size": DL["total"], "upload_size": DL["total"], "md5": "0" * 32, "sha256": "a" * 64,
-                            "uploaded": int(time.time()), "signed": False, "encrypted": False, "fw_type": "zigbee_ncp",
-                            "version": "9.1.2", "sdk": "2026.6.2", "image_baud": 460800}
+            DFW["image"] = {
+                "name": DL["name"],
+                "size": DL["total"],
+                "upload_size": DL["total"],
+                "md5": "0" * 32,
+                "sha256": "a" * 64,
+                "uploaded": int(time.time()),
+                "signed": False,
+                "encrypted": False,
+                "fw_type": "zigbee_ncp",
+                "version": "9.1.2",
+                "sdk": "2026.6.2",
+                "image_baud": 460800,
+            }
 
 
 def pick_radio(r):
@@ -480,8 +714,7 @@ def pick_radio(r):
     DFW["baud"] = link(i)["baud"]
     DFW["z2m_connected"] = client_on(i, sim.status()) if i == 0 else client_on(i)
     # the running firmware shows once the stick has talked to its client
-    DFW["current"] = None if not STICKS.get(i) or not LINKS[i]["set_up"] else \
-        "EmberZNet 9.1.1.0 (EZSP v18)" if i == 0 else STICKS[i].get("fw_running") or None
+    DFW["current"] = None if not STICKS.get(i) or not LINKS[i]["set_up"] else "EmberZNet 9.1.1.0 (EZSP v18)" if i == 0 else STICKS[i].get("fw_running") or None
     return None
 
 
@@ -517,15 +750,50 @@ async def fw_download(r):
     return dfw_answer()
 
 
-MODELS = [{"id": "sonoff_dongle-pmg24", "name": "SONOFF Dongle Plus MG24", "usb_id": "10c4:ea60", "usb_chip": "CP210x", "radio": "EFR32MG24",
-           "family": "Silicon Labs", "protocol": "EmberZNet (EZSP)", "baud": 115200, "rtscts_wired": False, "bootloader_entry": "DTR/RTS reset",
-           "flashable": True, "note": "Software flow control only (no RTS/CTS)"},
-          {"id": "sonoff_zbdongle-p", "name": "SONOFF ZBDongle-P", "usb_id": "10c4:ea60", "usb_chip": "CP210x", "radio": "CC2652P",
-           "family": "Texas Instruments", "protocol": "Z-Stack (ZNP)", "baud": 115200, "rtscts_wired": False,
-           "bootloader_entry": "TI BSL (SONOFF gated DTR/RTS)", "flashable": False, "note": ""},
-          {"id": "conbee_2", "name": "ConBee II", "usb_id": "1cf1:0030", "usb_chip": "CDC-ACM", "radio": "ATSAMR21",
-           "family": "dresden elektronik", "protocol": "deCONZ", "baud": 115200, "rtscts_wired": False,
-           "bootloader_entry": "deCONZ bootloader command", "flashable": False, "note": "deCONZ firmware (.GCF); flashing not supported here yet"}]
+MODELS = [
+    {
+        "id": "sonoff_dongle-pmg24",
+        "name": "SONOFF Dongle Plus MG24",
+        "usb_id": "10c4:ea60",
+        "usb_chip": "CP210x",
+        "radio": "EFR32MG24",
+        "family": "Silicon Labs",
+        "protocol": "EmberZNet (EZSP)",
+        "baud": 115200,
+        "rtscts_wired": False,
+        "bootloader_entry": "DTR/RTS reset",
+        "flashable": True,
+        "note": "Software flow control only (no RTS/CTS)",
+    },
+    {
+        "id": "sonoff_zbdongle-p",
+        "name": "SONOFF ZBDongle-P",
+        "usb_id": "10c4:ea60",
+        "usb_chip": "CP210x",
+        "radio": "CC2652P",
+        "family": "Texas Instruments",
+        "protocol": "Z-Stack (ZNP)",
+        "baud": 115200,
+        "rtscts_wired": False,
+        "bootloader_entry": "TI BSL (SONOFF gated DTR/RTS)",
+        "flashable": False,
+        "note": "",
+    },
+    {
+        "id": "conbee_2",
+        "name": "ConBee II",
+        "usb_id": "1cf1:0030",
+        "usb_chip": "CDC-ACM",
+        "radio": "ATSAMR21",
+        "family": "dresden elektronik",
+        "protocol": "deCONZ",
+        "baud": 115200,
+        "rtscts_wired": False,
+        "bootloader_entry": "deCONZ bootloader command",
+        "flashable": False,
+        "note": "deCONZ firmware (.GCF); flashing not supported here yet",
+    },
+]
 
 
 async def dongle_get(r):
@@ -549,9 +817,13 @@ async def dongle_get(r):
             f.update(step="verify")
         else:
             fail = DFW["image"]["name"].startswith("fail")
-            f.update(state="failed" if fail else "done", before="EmberZNet 9.1.1.0 (EZSP v18)",
-                     after=None if fail else "EmberZNet 9.1.2.0 (EZSP v19)", dongle_left="bootloader" if fail else None,
-                     error="The upload kept failing at 62% (no answer)" if fail else None)
+            f.update(
+                state="failed" if fail else "done",
+                before="EmberZNet 9.1.1.0 (EZSP v18)",
+                after=None if fail else "EmberZNet 9.1.2.0 (EZSP v19)",
+                dongle_left="bootloader" if fail else None,
+                error="The upload kept failing at 62% (no answer)" if fail else None,
+            )
             f = {k: v for k, v in f.items() if v is not None}
             DFW["flash"] = f
             DFW["busy"] = False
@@ -564,12 +836,22 @@ async def dongle_image(r):
     name = r.query.get("name", "firmware.gbl")
     if body[:4] != b"\xeb\x17\xa6\x03":
         return web.json_response({"error": "Not a GBL firmware image (.gbl)"}, status=400)
-    DFW["image"] = {"name": name, "size": len(body), "upload_size": len(body), "md5": hashlib.md5(body).hexdigest(),
-                    "sha256": hashlib.sha256(body).hexdigest(), "uploaded": int(time.time()), "signed": False,
-                    "encrypted": False, "fw_type": "zigbee_ncp", "version": "9.1.2.0", "sdk": "2025.6.2", "image_baud": 115200}
+    DFW["image"] = {
+        "name": name,
+        "size": len(body),
+        "upload_size": len(body),
+        "md5": hashlib.md5(body).hexdigest(),
+        "sha256": hashlib.sha256(body).hexdigest(),
+        "uploaded": int(time.time()),
+        "signed": False,
+        "encrypted": False,
+        "fw_type": "zigbee_ncp",
+        "version": "9.1.2.0",
+        "sdk": "2025.6.2",
+        "image_baud": 115200,
+    }
     if "router" in name:
-        DFW["image"].update(fw_type="zigbee_router",
-                            problem="This is zigbee_router firmware, not a Zigbee coordinator (zigbee_ncp): Zigbee2MQTT can't use it")
+        DFW["image"].update(fw_type="zigbee_router", problem="This is zigbee_router firmware, not a Zigbee coordinator (zigbee_ncp): Zigbee2MQTT can't use it")
     return dfw_answer()
 
 
@@ -593,16 +875,14 @@ async def dongle_flash(r):
 
 
 # ---- stored log (flash + SD) ----
-import time as _time
-from datetime import datetime as _dt, timezone as _tz
 
 
 def _stamp(ms):
-    return _dt.fromtimestamp(ms / 1000, _tz.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{int(ms % 1000):03d}Z"
+    return _dt.fromtimestamp(ms / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%S.") + f"{int(ms % 1000):03d}Z"
 
 
 def _stored():
-    now = _time.time() * 1000
+    now = time.time() * 1000
     out = []
     for b, (boot, start) in enumerate([(41, now - 3 * 86400e3), (42, now - 2 * 3600e3)]):
         out.append(f"{_stamp(start)} # Boot {boot}: firmware 1.0.{15 + b}, reset: {'software restart' if b else 'power on'}")
@@ -613,9 +893,9 @@ def _stored():
         if not b:
             out.append(f"{_stamp(start + 2.7e6)} # Boot 41: its last lines, kept in memory through the reset (not saved before it)")
             out.append(f"{_stamp(start + 2.7e6)} E (2700000) watchdog: mock panic line before the reset")
-    out.append(f"boot+0.409s # Boot 43: firmware 1.0.16, reset: power on")
-    out.append(f"boot+0.409s # Clock not set yet: times are seconds since boot until it is")
-    out.append(f"boot+1.200s I (1200) net: link up")
+    out.append("boot+0.409s # Boot 43: firmware 1.0.16, reset: power on")
+    out.append("boot+0.409s # Clock not set yet: times are seconds since boot until it is")
+    out.append("boot+1.200s I (1200) net: link up")
     return "\n".join(out) + "\n"
 
 
@@ -623,17 +903,40 @@ SD = {"state": "ok"}
 
 
 async def logs_info(_r):
-    now = _time.time() * 1000
+    now = time.time() * 1000
     sd = {"state": SD["state"], "detail": "SDHC/SDXC 31.9 GB" if SD["state"] == "ok" else "No card", "retry_in": 12}
     if SD["state"] == "ok":
-        files = [{"name": _dt.fromtimestamp((now - d * 86400e3) / 1000, _tz.utc).strftime("%Y-%m-%d") + ".log", "size": 140000 + d * 731} for d in range(14)]
-        sd.update(total=31.9e9, free=31.2e9, card="SD32G", khz=40000, written=52311, mounted_s=3600,
-                  file_count=len(files), file_bytes=sum(f["size"] for f in files), files=files)
-    return web.json_response({
-        "flash": {"ok": True, "where": "upper 16 MB of the 32 MB flash chip", "chip_id": "EF4019", "chip_size": 33554432, "boot": 43,
-                  "clock_wait": False, "offset": 16777216, "size": 16756720, "used": 431000, "oldest": now - 3 * 86400e3,
-                  "write_errors": 0, "pending": 0},
-        "sd": sd})
+        files = [{"name": _dt.fromtimestamp((now - d * 86400e3) / 1000, UTC).strftime("%Y-%m-%d") + ".log", "size": 140000 + d * 731} for d in range(14)]
+        sd.update(
+            total=31.9e9,
+            free=31.2e9,
+            card="SD32G",
+            khz=40000,
+            written=52311,
+            mounted_s=3600,
+            file_count=len(files),
+            file_bytes=sum(f["size"] for f in files),
+            files=files,
+        )
+    return web.json_response(
+        {
+            "flash": {
+                "ok": True,
+                "where": "upper 16 MB of the 32 MB flash chip",
+                "chip_id": "EF4019",
+                "chip_size": 33554432,
+                "boot": 43,
+                "clock_wait": False,
+                "offset": 16777216,
+                "size": 16756720,
+                "used": 431000,
+                "oldest": now - 3 * 86400e3,
+                "write_errors": 0,
+                "pending": 0,
+            },
+            "sd": sd,
+        }
+    )
 
 
 async def logs_text(r):
@@ -643,13 +946,13 @@ async def logs_text(r):
     tail = int(r.query.get("tail", "0") or 0)
     if tail and len(t) > tail:
         t = t[-tail:]
-        t = t[t.index("\n") + 1:]
+        t = t[t.index("\n") + 1 :]
     headers = {"Content-Disposition": 'attachment; filename="stick-bridge-log.txt"'} if r.query.get("download") == "1" else {}
     return web.Response(text=t, content_type="text/plain", headers=headers)
 
 
 async def sd_format(r):
-    if not (await r.json()).get("confirm") is True:
+    if (await r.json()).get("confirm") is not True:
         return web.json_response({"error": 'Send {"confirm": true} to erase the card'}, status=400)
     if SD["state"] == "none":
         return web.json_response({"error": "No card in the slot"}, status=409)
@@ -686,14 +989,21 @@ app.router.add_post("/api/update/check", ok)
 app.router.add_post("/api/update/install", update_install)
 app.router.add_get("/api/state", state)
 app.router.add_get("/api/status", answer(status_with_flow))
+
+
 def add_radios(h):
     """bytes/s from / to each radio's stick, aligned with t (radio 0's are in/out; hidden or idle radios zeros)."""
     import math
+
     rad = [{"in": h["in"], "out": h["out"]}]
     for i in range(1, RADIO_MAX):
         on = MULTI and STICKS[i] and CLIENT[i]
-        rad.append({"in": [int(80 + 60 * math.sin(t / 97 + i) + (t * 7919 % 37)) if on else 0 for t in h["t"]],
-                    "out": [int(50 + 35 * math.sin(t / 131 + i) + (t * 104729 % 23)) if on else 0 for t in h["t"]]})
+        rad.append(
+            {
+                "in": [int(80 + 60 * math.sin(t / 97 + i) + (t * 7919 % 37)) if on else 0 for t in h["t"]],
+                "out": [int(50 + 35 * math.sin(t / 131 + i) + (t * 104729 % 23)) if on else 0 for t in h["t"]],
+            }
+        )
     h["radios"] = rad
     return h
 
@@ -704,6 +1014,7 @@ async def history(r):
         return web.json_response(add_radios(h))
     # 10-second points for the long ranges: fold the simulator's seconds, then make up older ones
     import random
+
     n = int(r.query.get("n", "8640"))
     end = (h["t"][-1] // 10) * 10 if h["t"] else 0
     rnd = random.Random(1)
@@ -714,10 +1025,15 @@ async def history(r):
             continue
         busy = 1.5 if (t // 3600) % 6 in (1, 2) else 1.0
         out["t"].append(t)
-        out["in"].append(int(rnd.uniform(200, 900) * busy)); out["out"].append(int(rnd.uniform(40, 200) * busy))
-        out["rx"].append(int(rnd.uniform(4, 14) * busy)); out["ok"].append(int(rnd.uniform(2, 8) * busy))
-        out["fail"].append(1 if rnd.random() < 0.03 else 0); out["cmds"].append(int(rnd.uniform(5, 20)))
-        out["rtt"].append(round(rnd.uniform(6, 11), 1)); out["rttmax"].append(round(rnd.uniform(12, 30), 1)); out["err"].append(0)
+        out["in"].append(int(rnd.uniform(200, 900) * busy))
+        out["out"].append(int(rnd.uniform(40, 200) * busy))
+        out["rx"].append(int(rnd.uniform(4, 14) * busy))
+        out["ok"].append(int(rnd.uniform(2, 8) * busy))
+        out["fail"].append(1 if rnd.random() < 0.03 else 0)
+        out["cmds"].append(int(rnd.uniform(5, 20)))
+        out["rtt"].append(round(rnd.uniform(6, 11), 1))
+        out["rttmax"].append(round(rnd.uniform(12, 30), 1))
+        out["err"].append(0)
     return web.json_response(add_radios(out))
 
 
@@ -726,17 +1042,41 @@ def tasks_state():
     ours = [("tcp_tx", 6144, 3900, "psram"), ("tcp_rx", 6144, 3500, "psram")]
     for i in range(1, 4):
         ours += [(f"tcp_tx{i}", 5120, 3400, "psram"), (f"tcp_rx{i}", 5120, 3200, "psram")]
-    ours += [("dongle", 6144, 2900, "internal"), ("dongle_line", 3072, 2100, "psram"), ("usb_lib", 4096, 2600, "internal"),
-             ("fwcat", 8192, 3100, "internal"), ("logstore", 8192, 4400, "internal"), ("updater", 12288, 6900, "internal"),
-             ("watchdog", 4096, 2500, "internal")]
-    system = [("httpd", 10240, 4200), ("tiT", 3072, 1100), ("emac_rx", 4096, 2400), ("USB-CDC", 6144, 3700),
-              ("esp_timer", 3584, 2000), ("Tmr Svc", 2048, 1200), ("IDLE0", 1536, 900), ("IDLE1", 1536, 920),
-              ("ipc0", 1024, 480), ("ipc1", 1024, 500)]
+    ours += [
+        ("dongle", 6144, 2900, "internal"),
+        ("dongle_line", 3072, 2100, "psram"),
+        ("usb_lib", 4096, 2600, "internal"),
+        ("fwcat", 8192, 3100, "internal"),
+        ("logstore", 8192, 4400, "internal"),
+        ("updater", 12288, 6900, "internal"),
+        ("watchdog", 4096, 2500, "internal"),
+    ]
+    system = [
+        ("httpd", 10240, 4200),
+        ("tiT", 3072, 1100),
+        ("emac_rx", 4096, 2400),
+        ("USB-CDC", 6144, 3700),
+        ("esp_timer", 3584, 2000),
+        ("Tmr Svc", 2048, 1200),
+        ("IDLE0", 1536, 900),
+        ("IDLE1", 1536, 920),
+        ("ipc0", 1024, 480),
+        ("ipc1", 1024, 500),
+    ]
     tasks = [{"name": n, "stack": s, "min_free": f, "where": w} for n, s, f, w in ours]
     tasks += [{"name": n, "stack": s, "min_free": f, "where": "internal", "system": True} for n, s, f in system]
-    heap = lambda free, mn, lg, tot: {"free": free, "min": mn, "largest": lg, "total": tot}
-    return {"tasks": tasks, "memory": {"internal": heap(301000, 262000, 180224, 520000), "dma": heap(210000, 190000, 120000, 400000),
-                                        "psram": heap(33100000, 33050000, 31457280, 33554432)}}
+
+    def heap(free, mn, lg, tot):
+        return {"free": free, "min": mn, "largest": lg, "total": tot}
+
+    return {
+        "tasks": tasks,
+        "memory": {
+            "internal": heap(301000, 262000, 180224, 520000),
+            "dma": heap(210000, 190000, 120000, 400000),
+            "psram": heap(33100000, 33050000, 31457280, 33554432),
+        },
+    }
 
 
 app.router.add_get("/api/tasks", answer(tasks_state))

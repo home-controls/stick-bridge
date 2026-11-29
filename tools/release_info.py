@@ -25,9 +25,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # ---- this repository: each file that states the version, and the regex (group 1) or "json" that finds it
 VERSIONS = [
-    ('version.txt', '^(\\S+)\\s*$'),
+    ("version.txt", "^(\\S+)\\s*$"),
 ]
-CHANGELOG = 'CHANGELOG.md'
+CHANGELOG = "CHANGELOG.md"
 NOTES_MAX = 500  # bytes: the bridge shows (and keeps) only that much before installing
 # ----
 

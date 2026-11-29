@@ -56,8 +56,9 @@ Pushing the tag starts **Actions → Release**:
 
 1. **Check the release:** the tag matches `version.txt` and the changelog, and the tagged commit is on
    `main` (merged, not just pushed somewhere).
-2. **CI:** host tests, dashboard check, version check and the firmware build with the release files,
-   on GitHub's clean runners.
+2. **CI:** the same checks as a pull request (`Web page: lint, types, build`, `C: host tests (ASan +
+   UBSan)`, `Repository: version, lint, workflows, privacy`) and `Firmware`, which builds the release
+   files, on GitHub's clean runners.
 3. **Publish** waits for approval: open the run, click **Review deployments**, tick `release`, **Approve
    and deploy** (never "Start all waiting jobs", which skips the approval). Then it signs the build
    provenance of the `.bin` files and `manifest.json` and creates the GitHub release with all files and

@@ -7,12 +7,15 @@ factory-reset the bridge afterwards (System, Factory reset) so its owner sets th
 Checks that nothing crashes (uptime keeps growing, no new reset), memory comes back, and every
 abuse gets a clean refusal.
 """
+
 import concurrent.futures as cf
 import os
 import secrets
 import socket
 import sys
 import time
+from collections import Counter
+from pathlib import Path
 
 import requests
 
@@ -33,10 +36,10 @@ def session() -> requests.Session:
     st = requests.get(f"{B}/api/state", timeout=5).json()
     if st["setup_required"]:
         pw = secrets.token_urlsafe(12)
-        open(PW_FILE, "w").write(pw)
+        Path(PW_FILE).write_text(pw)
         s.post(f"{B}/api/setup", json={"password": pw}, headers=X, timeout=10).raise_for_status()
     else:
-        s.post(f"{B}/api/login", json={"password": open(PW_FILE).read().strip()}, headers=X, timeout=10).raise_for_status()
+        s.post(f"{B}/api/login", json={"password": Path(PW_FILE).read_text().strip()}, headers=X, timeout=10).raise_for_status()
     return s
 
 
@@ -51,7 +54,6 @@ print(f"start: uptime {up0}s heap {heap0} min {min0} last reset {rr0}")
 
 # 1. pages polling: a realistic load (a few dashboards + Zigbee Studio) must never fail; an overload
 #    (more clients than the server's 12 sockets, polling flat out) may shed requests but must not hurt the bridge
-from collections import Counter
 kinds = Counter()
 
 
@@ -88,7 +90,7 @@ time.sleep(2)
 check("dashboard answers right after the overload", s.get(f"{B}/api/status", timeout=10).status_code == 200)
 
 # 2. session churn: more logins than session slots
-pw = open(PW_FILE).read().strip()
+pw = Path(PW_FILE).read_text().strip()
 oks = 0
 for _ in range(30):
     r = requests.post(f"{B}/api/login", json={"password": pw}, headers=X, timeout=10)
@@ -158,7 +160,7 @@ for c in held:
     c.settimeout(1)
     try:
         alive += c.recv(1) != b""
-    except socket.timeout:
+    except TimeoutError:
         alive += 1
     except OSError:
         pass
@@ -185,19 +187,29 @@ for c in idle:
     c.close()
 
 # 6. interrupted firmware upload, then a lying Content-Length
-img = open(os.path.join(os.path.dirname(__file__), "..", "build", "zigbee_eth_bridge.bin"), "rb").read()
+img = Path(os.path.join(os.path.dirname(__file__), "..", "build", "zigbee_eth_bridge.bin")).read_bytes()
 c = socket.create_connection((HOST, 80), timeout=5)
 cookie = "; ".join(f"{k}={v}" for k, v in s.cookies.items())
-c.sendall((f"POST /api/ota HTTP/1.1\r\nHost: {HOST}\r\nX-Bridge: 1\r\nCookie: {cookie}\r\n"
-           f"Content-Type: application/octet-stream\r\nContent-Length: {len(img)}\r\n\r\n").encode() + img[:200_000])
+c.sendall(
+    (
+        f"POST /api/ota HTTP/1.1\r\nHost: {HOST}\r\nX-Bridge: 1\r\nCookie: {cookie}\r\n"
+        f"Content-Type: application/octet-stream\r\nContent-Length: {len(img)}\r\n\r\n"
+    ).encode()
+    + img[:200_000]
+)
 time.sleep(1)
 c.close()
 time.sleep(4)
 ev = [x["text"] for x in s.get(f"{B}/api/events", timeout=10).json()["events"]]
 check("interrupted upload aborted cleanly", any("upload failed" in t for t in ev), [t for t in ev if "irmware" in t][-2:])
 c = socket.create_connection((HOST, 80), timeout=5)
-c.sendall((f"POST /api/ota HTTP/1.1\r\nHost: {HOST}\r\nX-Bridge: 1\r\nCookie: {cookie}\r\n"
-           f"Content-Type: application/octet-stream\r\nContent-Length: 99999999\r\n\r\n").encode() + img[:64])
+c.sendall(
+    (
+        f"POST /api/ota HTTP/1.1\r\nHost: {HOST}\r\nX-Bridge: 1\r\nCookie: {cookie}\r\n"
+        f"Content-Type: application/octet-stream\r\nContent-Length: 99999999\r\n\r\n"
+    ).encode()
+    + img[:64]
+)
 c.settimeout(10)
 try:
     resp = c.recv(400).decode(errors="replace")
@@ -208,8 +220,10 @@ check("oversized upload refused up front", "400" in resp.split("\r\n")[0] if res
 
 # 7. a client that starts a request body and goes quiet must not hold up the dashboard for long
 stall = socket.create_connection((HOST, 80), timeout=5)
-stall.sendall((f"POST /api/config HTTP/1.1\r\nHost: {HOST}\r\nX-Bridge: 1\r\nCookie: {cookie}\r\n"
-               f"Content-Type: application/json\r\nContent-Length: 500\r\n\r\n").encode() + b'{"allow":')
+stall.sendall(
+    (f"POST /api/config HTTP/1.1\r\nHost: {HOST}\r\nX-Bridge: 1\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n").encode()
+    + b'{"allow":'
+)
 time.sleep(1)
 t0 = time.time()
 try:

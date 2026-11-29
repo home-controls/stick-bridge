@@ -1,7 +1,8 @@
 """Install a firmware image on the bridge over the network and wait until it is confirmed.
 
-  python ota_install.py <host> <password-file> [image]     (image defaults to build/zigbee_eth_bridge.bin)
+python ota_install.py <host> <password-file> [image]     (image defaults to build/zigbee_eth_bridge.bin)
 """
+
 import sys
 import time
 from pathlib import Path
