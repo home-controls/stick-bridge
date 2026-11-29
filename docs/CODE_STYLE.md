@@ -106,7 +106,7 @@ firmware serves.
 - `web/src/kit/` is the Home Controls UI kit, copied in by its sync tool and not linted here; `npm run build` runs its
   `check.mjs` first, which fails if the copy was edited.
 - `main/web/index.html` is committed build output: `npm run build` in `web/` bundles the page and
-  `tools/inline_web.mjs` inlines it into this one file, which the firmware embeds (so the firmware builds without
+  `tools/inline-web.mjs` inlines it into this one file, which the firmware embeds (so the firmware builds without
   Node). Commit it whenever `web/` changes; CI fails when a fresh build differs from it. Biome doesn't cover `main/`.
 - `tools/`: release and test scripts in Python (`release_info.py`, `publish_release.py`, the mock bridge, OTA tests)
   and Node (`privacy-check.mjs`, the inliner). `test/host/`: the host tests, Python drivers (`test_*.py`) that

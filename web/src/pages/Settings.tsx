@@ -7,7 +7,7 @@ import {Icon} from "../kit/icons";
 import {Card, copyText, Field, Seg} from "../kit/ui";
 import {auth, config, loadAuth, loadConfig, post, rebootNeeded, toast} from "../store";
 import type {Config, UpdateTrain} from "../types";
-import {Msg, RadiosSettingsCard} from "./Radios";
+import {Msg, RadiosSettingsCard} from "./radios";
 
 function useDraft(): [Config | null, (p: Partial<Config>) => void, () => void] {
     const [d, setD] = useState<Config | null>(config.value);
@@ -95,7 +95,9 @@ function NetworkCard() {
                     </span>
                 </div>
                 <div class="form-actions">
-                    <button class="btn primary">Save network</button>
+                    <button type="submit" class="btn primary">
+                        Save network
+                    </button>
                     <button type="button" class="btn" onClick={reset}>
                         Undo changes
                     </button>
@@ -217,7 +219,9 @@ function PacingCard() {
                     )}
                 </div>
                 <div class="form-actions">
-                    <button class="btn primary">Save</button>
+                    <button type="submit" class="btn primary">
+                        Save
+                    </button>
                     <button type="button" class="btn" onClick={reset}>
                         Undo changes
                     </button>
@@ -271,7 +275,9 @@ function FirmwareSourceCard() {
                     </Field>
                 </div>
                 <div class="form-actions">
-                    <button class="btn primary">Save</button>
+                    <button type="submit" class="btn primary">
+                        Save
+                    </button>
                     <button type="button" class="btn" onClick={reset}>
                         Undo changes
                     </button>
@@ -410,7 +416,7 @@ function PasswordCard() {
                     </Field>
                 </div>
                 <div class="form-actions">
-                    <button class="btn primary" disabled={!cur || a.length < 8}>
+                    <button type="submit" class="btn primary" disabled={!cur || a.length < 8}>
                         Change password
                     </button>
                     <button type="button" class="btn" onClick={logout}>
@@ -500,7 +506,9 @@ function UpdatesCard() {
                     </Field>
                 </div>
                 <div class="form-actions">
-                    <button class="btn primary">Save</button>
+                    <button type="submit" class="btn primary">
+                        Save
+                    </button>
                     <Msg m={m} />
                 </div>
             </form>

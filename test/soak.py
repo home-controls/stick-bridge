@@ -5,14 +5,16 @@ memory has no downward trend.
   python soak.py <host> <password-file> [minutes=10]
 """
 
+import itertools
 import socket
 import sys
 import threading
 import time
+from pathlib import Path
 
 import requests
 
-HOST, PW = sys.argv[1], open(sys.argv[2]).read().strip()
+HOST, PW = sys.argv[1], Path(sys.argv[2]).read_text().strip()
 MIN = float(sys.argv[3]) if len(sys.argv) > 3 else 10
 B, X = f"http://{HOST}", {"X-Bridge": "1"}
 stop = time.time() + MIN * 60
@@ -76,7 +78,7 @@ while time.time() < stop:
 for t in threads:
     t.join()
 ups = [x[0] for x in samples]
-restarted = any(b < a for a, b in zip(ups, ups[1:]))
+restarted = any(b < a for a, b in itertools.pairwise(ups))
 half = len(samples) // 2
 first = sum(x[1] for x in samples[1:half]) / max(1, half - 1)
 last = sum(x[1] for x in samples[half:]) / max(1, len(samples) - half)

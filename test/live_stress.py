@@ -14,6 +14,8 @@ import secrets
 import socket
 import sys
 import time
+from collections import Counter
+from pathlib import Path
 
 import requests
 
@@ -34,10 +36,10 @@ def session() -> requests.Session:
     st = requests.get(f"{B}/api/state", timeout=5).json()
     if st["setup_required"]:
         pw = secrets.token_urlsafe(12)
-        open(PW_FILE, "w").write(pw)
+        Path(PW_FILE).write_text(pw)
         s.post(f"{B}/api/setup", json={"password": pw}, headers=X, timeout=10).raise_for_status()
     else:
-        s.post(f"{B}/api/login", json={"password": open(PW_FILE).read().strip()}, headers=X, timeout=10).raise_for_status()
+        s.post(f"{B}/api/login", json={"password": Path(PW_FILE).read_text().strip()}, headers=X, timeout=10).raise_for_status()
     return s
 
 
@@ -52,8 +54,6 @@ print(f"start: uptime {up0}s heap {heap0} min {min0} last reset {rr0}")
 
 # 1. pages polling: a realistic load (a few dashboards + Zigbee Studio) must never fail; an overload
 #    (more clients than the server's 12 sockets, polling flat out) may shed requests but must not hurt the bridge
-from collections import Counter
-
 kinds = Counter()
 
 
@@ -90,7 +90,7 @@ time.sleep(2)
 check("dashboard answers right after the overload", s.get(f"{B}/api/status", timeout=10).status_code == 200)
 
 # 2. session churn: more logins than session slots
-pw = open(PW_FILE).read().strip()
+pw = Path(PW_FILE).read_text().strip()
 oks = 0
 for _ in range(30):
     r = requests.post(f"{B}/api/login", json={"password": pw}, headers=X, timeout=10)
@@ -187,7 +187,7 @@ for c in idle:
     c.close()
 
 # 6. interrupted firmware upload, then a lying Content-Length
-img = open(os.path.join(os.path.dirname(__file__), "..", "build", "zigbee_eth_bridge.bin"), "rb").read()
+img = Path(os.path.join(os.path.dirname(__file__), "..", "build", "zigbee_eth_bridge.bin")).read_bytes()
 c = socket.create_connection((HOST, 80), timeout=5)
 cookie = "; ".join(f"{k}={v}" for k, v in s.cookies.items())
 c.sendall(

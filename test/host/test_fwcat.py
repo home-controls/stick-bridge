@@ -93,7 +93,7 @@ def main() -> int:
             if not ok:
                 bad = True
                 print(r.stderr)
-                for g, w in zip(got, want):
+                for g, w in zip(got, want, strict=False):
                     if g != w:
                         print("  got ", g, "\n  want", w)
                         break

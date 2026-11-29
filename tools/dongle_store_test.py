@@ -121,9 +121,9 @@ async def main():
     if not done:
         print("never saw 'TEST done'")
         FAILS.append("finished")
-    res = {n: next((l for l in LINES if f"TEST dongle image {n}:" in l), None) for n in range(1, 7)}
-    js = {n: next((l for l in LINES if f"TEST json {n}:" in l), None) for n in range(1, 7)}
-    check("area registered on the old partition table", next((l for l in LINES if "Dongle image area at" in l), None), r"0x820000, 2048 KB")
+    res = {n: next((ln for ln in LINES if f"TEST dongle image {n}:" in ln), None) for n in range(1, 7)}
+    js = {n: next((ln for ln in LINES if f"TEST json {n}:" in ln), None) for n in range(1, 7)}
+    check("area registered on the old partition table", next((ln for ln in LINES if "Dongle image area at" in ln), None), r"0x820000, 2048 KB")
     check("1 bad CRC-32 refused", res[1], r"CRC-32")
     check("1 leaves no image", js[1], r'"image":null')
     check("2 router firmware stored", res[2], r": stored")
@@ -134,17 +134,17 @@ async def main():
     check("5 ESP32 image refused", res[5], r"Not a GBL")
     check("6 real NCP stored", res[6], r": stored")
     check("6 metadata read", js[6], r'"name":"6.gbl".*"fw_type":"zigbee_ncp".*"version":"8\.0\.3\.0"')
-    check("flash with the wrong MD5 refused", next((l for l in LINES if "TEST flash with the wrong MD5" in l), None), r"isn't the stored image")
-    check("flash with no dongle refused", next((l for l in LINES if "TEST flash with no dongle" in l), None), r"No dongle connected")
-    check("no errors from the store", "\n".join(l for l in LINES if l.startswith("E (") and "dongle_fw" in l) or "none", r"^none$")
+    check("flash with the wrong MD5 refused", next((ln for ln in LINES if "TEST flash with the wrong MD5" in ln), None), r"isn't the stored image")
+    check("flash with no dongle refused", next((ln for ln in LINES if "TEST flash with no dongle" in ln), None), r"No dongle connected")
+    check("no errors from the store", "\n".join(ln for ln in LINES if ln.startswith("E (") and "dongle_fw" in ln) or "none", r"^none$")
     print("waiting 12 s before the next reset (power-cycle counter)")
     await asyncio.sleep(12)
     mark = len(LINES)
     RESET.set()
     await loop.run_in_executor(None, wait_for, r"TEST cleaned up", 30, mark)
-    check("image survives a reset", next((l for l in LINES[mark:] if "TEST persisted" in l), None), r"TEST persisted: 6\.gbl")
-    check("checked again at boot", next((l for l in LINES[mark:] if "Stored dongle image" in l), None), r"Stored dongle image: 6\.gbl")
-    check("test image removed", next((l for l in LINES[mark:] if "TEST cleaned up" in l), None), r"image removed")
+    check("image survives a reset", next((ln for ln in LINES[mark:] if "TEST persisted" in ln), None), r"TEST persisted: 6\.gbl")
+    check("checked again at boot", next((ln for ln in LINES[mark:] if "Stored dongle image" in ln), None), r"Stored dongle image: 6\.gbl")
+    check("test image removed", next((ln for ln in LINES[mark:] if "TEST cleaned up" in ln), None), r"image removed")
     stop.set()
     await runner.cleanup()
     print(f"\n{len(FAILS)} failed" if FAILS else "\nall passed")

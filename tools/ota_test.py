@@ -72,7 +72,7 @@ class Board:
         self.s.dtr = self.s.rts = False
         self.s.open()
         self.q = queue.Queue()
-        self.log = open(logfile, "a", encoding="utf-8")
+        self.log = open(logfile, "a", encoding="utf-8")  # noqa: SIM115 - the log stays open as long as the serial monitor runs
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
@@ -131,12 +131,17 @@ class Server:
     # the serial lines that mean "handled right", and how long to wait.
     def scenarios(self):
         base = self.base
-        v = lambda n: f"9.9.{n}+test"
-        img = lambda n: patched(base, version=v(n))
-        S = []
+
+        def v(n):
+            return f"9.9.{n}+test"
+
+        def img(n):
+            return patched(base, version=v(n))
+
+        scen = []
 
         def add(name, expect, timeout=60, mf=None, image=None, **kw):
-            S.append(dict(name=name, expect=expect, timeout=timeout, mf=mf, image=image, **kw))
+            scen.append(dict(name=name, expect=expect, timeout=timeout, mf=mf, image=image, **kw))
 
         # --- the manifest itself
         add("manifest 404", [r"Update check failed: HTTP 404"], mf=("status", 404))
@@ -240,7 +245,7 @@ class Server:
             image=("ok", self.release),
             last=True,
         )
-        return S
+        return scen
 
     async def h_manifest(self, req):
         sc = self.cur

@@ -8,7 +8,7 @@ import {Icon} from "../kit/icons";
 import {Chip, Empty, Lqi, Rssi, Search} from "../kit/ui";
 import {atUptime, devices, extraRadios, radioAt, radioPick, status} from "../store";
 import type {ZbDevice} from "../types";
-import {RadioStatsCard, RadioSwitcher, ROLE_LABEL} from "./Radios";
+import {RadioStatsCard, RadioSwitcher, ROLE_LABEL} from "./radios";
 
 type Key = "short" | "ieee" | "rx" | "last" | "rssi_avg" | "lqi_avg" | "succ" | "tx_fail" | "route_err";
 const COLS: {k: Key; label: string; num?: boolean; hide?: string}[] = [

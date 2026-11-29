@@ -8,7 +8,7 @@
     "lint": "biome ci ..",
     "format": "biome check --write ..",
     "typecheck": "tsc --noEmit",
-    "build": "node src/kit/check.mjs && vite build && node ../tools/inline_web.mjs dist/index.html ../main/web/index.html",
+    "build": "node src/kit/check.mjs && vite build && node ../tools/inline-web.mjs dist/index.html ../main/web/index.html",
     "check": "npm run lint && npm run typecheck && npm run build"
   },
   "dependencies": {

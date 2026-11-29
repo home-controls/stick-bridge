@@ -546,10 +546,9 @@ def flash(
         if not ok:
             diff = next((i for i in range(len(image)) if chip.flash[i] != image[i]), None)
             desc += f" | flash differs at {diff}, mode {chip.mode}, verified {res['verified']}"
-    if not expect_ok and not res["erased"]:
-        if bytes(chip.flash) != before or DESTRUCTIVE & set(chip.cmds):
-            ok = False
-            desc += " | touched the flash without saying so"
+    if not expect_ok and not res["erased"] and (bytes(chip.flash) != before or DESTRUCTIVE & set(chip.cmds)):
+        ok = False
+        desc += " | touched the flash without saying so"
     if extra:
         e = extra(res, chip)
         if e:
@@ -839,20 +838,22 @@ def main():
     check("check: protect bits beyond the chip's sectors ignored", run(["check", 0], make_image(prot=[0xFFFFFFFF, 0x00000FFF, 0, 0]), None)["check"] == "")
 
     # ---- flashing
-    good = lambda r, d: (
-        None
-        if (
-            r["written"] + r["skipped"] == n_chunks
-            and r["skipped"] == r["ff"]
-            and r["retries"] == 0
-            and r["passes"] == 1
-            and r["erase_how"] == "bank erase"
-            and d.entries == 1
-            and r["device_flash"] == K352
-            and r["wafer"] == 0xBB41
+    def good(r, d):
+        return (
+            None
+            if (
+                r["written"] + r["skipped"] == n_chunks
+                and r["skipped"] == r["ff"]
+                and r["retries"] == 0
+                and r["passes"] == 1
+                and r["erase_how"] == "bank erase"
+                and d.entries == 1
+                and r["device_flash"] == K352
+                and r["wafer"] == 0xBB41
+            )
+            else {k: r[k] for k in ("written", "skipped", "ff", "retries", "passes", "erase_how", "device_flash", "wafer")}
         )
-        else {k: r[k] for k in ("written", "skipped", "ff", "retries", "passes", "erase_how", "device_flash", "wafer")}
-    )
+
     flash("SONOFF pattern on a SONOFF board", img, Chip(), extra=good)
     flash("default DTR/RTS on a direct-wired board", img, Chip(board="direct"), entry="default", extra=good)
     flash("default, inverted lines, on a board with RTS->BSL", img, Chip(board="direct", board_invert=True), entry="default", invert=True)

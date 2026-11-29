@@ -15,6 +15,9 @@ radio 3 a Thread stick not set up yet, radio 4 free. The default is one stick on
 import hashlib
 import os
 import sys
+import time
+from datetime import UTC
+from datetime import datetime as _dt
 from pathlib import Path
 
 from aiohttp import web
@@ -172,10 +175,10 @@ for i, k in STICKS.items():
 
 def link(i):
     """A radio's link with radio 0's flat fields folded in."""
-    l = dict(LINKS[i])
+    lk = dict(LINKS[i])
     if i == 0:
-        l.update(tcp_port=sim.cfg["tcp_port"], allow=sim.cfg["allow"], baud=sim.cfg["baud"], role=sim.cfg.get("role", "zigbee"))
-    return l
+        lk.update(tcp_port=sim.cfg["tcp_port"], allow=sim.cfg["allow"], baud=sim.cfg["baud"], role=sim.cfg.get("role", "zigbee"))
+    return lk
 
 
 def shown(i):
@@ -211,7 +214,7 @@ def radios_status(s):
     for i in range(RADIO_MAX):
         if not shown(i):
             continue
-        l, k = link(i), STICKS[i]
+        lk, k = link(i), STICKS[i]
         connected = client_on(i, s)
         rate_in = (212, 96, 0, 0)[i] if connected else 0
         rate_out = (140, 61, 0, 0)[i] if connected else 0
@@ -219,14 +222,14 @@ def radios_status(s):
             {
                 "index": i,
                 "state": radio_state(i),
-                "set_up": l["set_up"],
+                "set_up": lk["set_up"],
                 "error": ERRORS[i],
-                "gen": l["gen"],
-                "name": l["name"] or ROLE_NAME[l["role"]],
-                "role": l["role"],
-                "tcp_port": l["tcp_port"],
-                "allowed": l["allow"],
-                "baud": l["baud"],
+                "gen": lk["gen"],
+                "name": lk["name"] or ROLE_NAME[lk["role"]],
+                "role": lk["role"],
+                "tcp_port": lk["tcp_port"],
+                "allowed": lk["allow"],
+                "baud": lk["baud"],
                 "stick": {
                     "present": bool(k),
                     "open": bool(k) and radio_state(i) in ("ready", "flashing"),
@@ -240,10 +243,10 @@ def radios_status(s):
                     "bytes_out": 501234 // (i + 1) if k else 0,
                     "bps_in": rate_in,
                     "bps_out": rate_out,
-                    "clients_accepted": 3 if l["set_up"] else 0,
+                    "clients_accepted": 3 if lk["set_up"] else 0,
                     "clients_refused": 1 if i == 1 else 0,
-                    "client_drops": 1 if l["set_up"] else 0,
-                    "dropped_no_client": 0 if l["set_up"] else 2048,
+                    "client_drops": 1 if lk["set_up"] else 0,
+                    "dropped_no_client": 0 if lk["set_up"] else 2048,
                     "dropped_overflow": 0,
                     "tx_errors": 0,
                     "attach": 1 if SAVED[i] else 0,
@@ -352,7 +355,7 @@ async def mock_error(r):
 
 def config_view():
     c = dict(sim.cfg)
-    c["radios"] = [{**{k: v for k, v in link(i).items()}, "shown": shown(i)} for i in range(RADIO_MAX)]
+    c["radios"] = [{**link(i), "shown": shown(i)} for i in range(RADIO_MAX)]
     return c
 
 
@@ -496,10 +499,10 @@ async def config_post(r):
                     return web.json_response({"error": f"Radio {i + 1}: TCP port {port} is already used by radio {j + 1}"}, status=400)
         for x in radios:
             i = x["index"]
-            l = new[i]
+            lk = new[i]
             if i == 0:
-                sim.cfg.update(tcp_port=l["tcp_port"], allow=l["allow"], baud=l["baud"], role=l["role"])
-            LINKS[i].update({k: l[k] for k in ("name", "tcp_port", "allow", "baud", "role")})
+                sim.cfg.update(tcp_port=lk["tcp_port"], allow=lk["allow"], baud=lk["baud"], role=lk["role"])
+            LINKS[i].update({k: lk[k] for k in ("name", "tcp_port", "allow", "baud", "role")})
             bump(i)
     sim.cfg.update({k: v for k, v in body.items() if k in sim.cfg})
     after = config_view()
@@ -557,9 +560,6 @@ async def update_install(_r):
     UPD["state"] = "downloading"
     return web.json_response({"ok": True})
 
-
-import hashlib  # noqa: E402
-import time  # noqa: E402
 
 DFW = {
     "max_size": 2093056,
@@ -875,9 +875,6 @@ async def dongle_flash(r):
 
 
 # ---- stored log (flash + SD) ----
-import time as _time
-from datetime import UTC
-from datetime import datetime as _dt
 
 
 def _stamp(ms):
@@ -885,7 +882,7 @@ def _stamp(ms):
 
 
 def _stored():
-    now = _time.time() * 1000
+    now = time.time() * 1000
     out = []
     for b, (boot, start) in enumerate([(41, now - 3 * 86400e3), (42, now - 2 * 3600e3)]):
         out.append(f"{_stamp(start)} # Boot {boot}: firmware 1.0.{15 + b}, reset: {'software restart' if b else 'power on'}")
@@ -906,7 +903,7 @@ SD = {"state": "ok"}
 
 
 async def logs_info(_r):
-    now = _time.time() * 1000
+    now = time.time() * 1000
     sd = {"state": SD["state"], "detail": "SDHC/SDXC 31.9 GB" if SD["state"] == "ok" else "No card", "retry_in": 12}
     if SD["state"] == "ok":
         files = [{"name": _dt.fromtimestamp((now - d * 86400e3) / 1000, UTC).strftime("%Y-%m-%d") + ".log", "size": 140000 + d * 731} for d in range(14)]
@@ -1068,7 +1065,10 @@ def tasks_state():
     ]
     tasks = [{"name": n, "stack": s, "min_free": f, "where": w} for n, s, f, w in ours]
     tasks += [{"name": n, "stack": s, "min_free": f, "where": "internal", "system": True} for n, s, f in system]
-    heap = lambda free, mn, lg, tot: {"free": free, "min": mn, "largest": lg, "total": tot}
+
+    def heap(free, mn, lg, tot):
+        return {"free": free, "min": mn, "largest": lg, "total": tot}
+
     return {
         "tasks": tasks,
         "memory": {

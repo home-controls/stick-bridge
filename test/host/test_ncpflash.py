@@ -122,7 +122,7 @@ def lfsr(n: int):
 
 
 def rnd(data: bytes) -> bytes:
-    return bytes(b ^ r for b, r in zip(data, lfsr(len(data))))
+    return bytes(b ^ r for b, r in zip(data, lfsr(len(data)), strict=True))
 
 
 def crc_x25(data: bytes) -> int:
@@ -203,8 +203,8 @@ class Dongle:
         self.mode = start_in
         self.app_baud, self.ezsp, self.stack = app_baud, ezsp, stack
         self.app_answers, self.launch_ok, self.rtsdtr = app_answers, launch_ok, rtsdtr
-        self.app_valid = app_valid if start_in == "app" else app_valid
-        self.new = dict(ezsp=new_ezsp, stack=new_stack, baud=new_baud or app_baud, answers=new_answers)
+        self.app_valid = app_valid
+        self.new = {"ezsp": new_ezsp, "stack": new_stack, "baud": new_baud or app_baud, "answers": new_answers}
         self.corrupt, self.corrupt_after, self.drop_ack, self.garble = corrupt, corrupt_after, drop_ack, garble
         self.cancel_at, self.cancel_text, self.cancel_once = cancel_at, cancel_text, cancel_once
         self.early_reject, self.reject, self.no_start, self.gone_at_block = early_reject, reject, no_start, gone_at_block
@@ -271,9 +271,8 @@ class Dongle:
                         self.spinel_byte(b)
                     else:
                         self.ash_byte(b)
-        elif self.mode == "bl":
-            if self.host_baud == 115200:
-                self.bl_bytes(data)
+        elif self.mode == "bl" and self.host_baud == 115200:
+            self.bl_bytes(data)
         return 0
 
     def set_lines(self, dtr, rts):
@@ -648,7 +647,9 @@ def main():
             reals.append((Path(real).name, data))
 
     # ---- flashing
-    asked = lambda r, d: None if r["entered"] == "asked the firmware" else r["entered"]
+    def asked(r, d):
+        return None if r["entered"] == "asked the firmware" else r["entered"]
+
     flash(
         "happy path, EZSP 13 -> 19 (>255 blocks, block numbers wrap)",
         img,
@@ -753,7 +754,10 @@ def main():
     # OpenThread RCP builds (Thread role): Spinel verification and the Spinel way into the bootloader
     # a real RCP build says Thread in its application info (app_type 2), not Zigbee
     rcp = gbl(app_type=2, meta='{"metadata_version":3,"fw_type":"openthread_rcp","baudrate":460800}')
-    sp_ok = lambda want: lambda r, d: None if r["after_spinel"].startswith(want) else f"after_spinel={r['after_spinel']!r}"
+
+    def sp_ok(want):
+        return lambda r, d: None if r["after_spinel"].startswith(want) else f"after_spinel={r['after_spinel']!r}"
+
     flash(
         "zigbee -> thread: verified over Spinel",
         rcp,

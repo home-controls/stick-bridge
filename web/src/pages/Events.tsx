@@ -7,7 +7,7 @@ import {Icon} from "../kit/icons";
 import {Empty, Search, Seg} from "../kit/ui";
 import {atUptime, events, extraRadios, radioAt, radioPick} from "../store";
 import type {BridgeEvent} from "../types";
-import {RadioSwitcher} from "./Radios";
+import {RadioSwitcher} from "./radios";
 
 const ICON = ["info", "alert", "alert"];
 const radioOf = (e: BridgeEvent) => (typeof e.radio === "number" ? e.radio : -1);

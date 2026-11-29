@@ -64,6 +64,7 @@ export function Auth({state}: {state: AuthState}) {
                                     type="password"
                                     autoComplete="new-password"
                                     value={pw}
+                                    // biome-ignore lint/a11y/noAutofocus: the password dialog is the whole page and this field is what it asks for
                                     autoFocus
                                     onInput={(e) => setPw((e.target as HTMLInputElement).value)}
                                 />
@@ -85,6 +86,7 @@ export function Auth({state}: {state: AuthState}) {
                                     type="password"
                                     autoComplete="current-password"
                                     value={pw}
+                                    // biome-ignore lint/a11y/noAutofocus: the password dialog is the whole page and this field is what it asks for
                                     autoFocus
                                     onInput={(e) => setPw((e.target as HTMLInputElement).value)}
                                 />
@@ -93,7 +95,7 @@ export function Auth({state}: {state: AuthState}) {
                     )}
                     {msg && <div class="bad-text small">{msg}</div>}
                     <div class="dialog-btns">
-                        <button class="btn primary" disabled={busy || !pw}>
+                        <button type="submit" class="btn primary" disabled={busy || !pw}>
                             {setup ? "Create password" : "Sign in"}
                         </button>
                     </div>

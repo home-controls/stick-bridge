@@ -140,11 +140,11 @@ def main() -> None:
 
     if a.commit:
         git = ["git", "-c", "safe.directory=*", "-C", a.repo]
-        subprocess.run(git + ["add", "eth-bridge"], check=True)
-        subprocess.run(git + ["commit", "-q", "-m", f"eth-bridge {version}"], check=True)
+        subprocess.run([*git, "add", "eth-bridge"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", f"eth-bridge {version}"], check=True)
         print("committed")
         if a.push:
-            subprocess.run(git + ["push", "-q"], check=True)
+            subprocess.run([*git, "push", "-q"], check=True)
             print("pushed: bridges see it at their next check (or Check now)")
 
 

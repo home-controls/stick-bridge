@@ -27,7 +27,7 @@ import {
     status,
 } from "../store";
 import type {Flow, History, Line, Radio} from "../types";
-import {RadioStatsCard, RadioSwitcher, RadiosRow, radioProblem, radioState, stickName} from "./Radios";
+import {RadioStatsCard, RadioSwitcher, RadiosRow, radioProblem, radioState, stickName} from "./radios";
 
 /** Line colours for radios 1-4. */
 const RADIO_COLOR = ["var(--series-1)", "var(--series-2)", "var(--series-3)", "#8b5cf6"];
@@ -800,42 +800,41 @@ function OneRadio({
 function FlowCard({f, l}: {f: Flow; l?: Line}) {
     const warn = (v: number) => (v ? <span class="warn-text">{num(v)}</span> : num(v));
     const uartErr = l ? l.err_framing + l.err_hw_overrun + l.err_queue_overrun + l.err_parity + l.err_break : 0;
-    const lineRows: [string, any][] =
-        l && l.known
-            ? [
-                  [
-                      "CTS from stick",
-                      <span
-                          class={l.cts_now ? "" : "warn-text"}
-                      >{`${l.cts_now ? "on" : "off"} · ${num(l.cts_drops)} drops · off ${l.samples ? ((l.cts_off / l.samples) * 100).toFixed(2) : "0"}% of samples${l.hw_flow ? " · honoured" : ""}`}</span>,
-                  ],
-                  [
-                      "UART errors (CP2102N)",
-                      uartErr ? (
-                          <span class="warn-text">
-                              {[
-                                  ["framing", l.err_framing],
-                                  ["overrun", l.err_hw_overrun],
-                                  ["queue overrun", l.err_queue_overrun],
-                                  ["parity", l.err_parity],
-                                  ["break", l.err_break],
-                              ]
-                                  .filter(([, v]) => v)
-                                  .map(([n, v]) => `${num(v as number)} ${n}`)
-                                  .join(" · ")}
-                          </span>
-                      ) : (
-                          "none"
-                      ),
-                  ],
-                  [
-                      "CP2102N queues max",
-                      <span
-                          class={l.hold_cts ? "warn-text" : ""}
-                      >{`${num(l.out_queue_max)} B to stick · ${num(l.in_queue_max)} B from stick${l.hold_cts ? ` · held for CTS ${num(l.hold_cts)}×` : ""}`}</span>,
-                  ],
-              ]
-            : [];
+    const lineRows: [string, any][] = l?.known
+        ? [
+              [
+                  "CTS from stick",
+                  <span
+                      class={l.cts_now ? "" : "warn-text"}
+                  >{`${l.cts_now ? "on" : "off"} · ${num(l.cts_drops)} drops · off ${l.samples ? ((l.cts_off / l.samples) * 100).toFixed(2) : "0"}% of samples${l.hw_flow ? " · honoured" : ""}`}</span>,
+              ],
+              [
+                  "UART errors (CP2102N)",
+                  uartErr ? (
+                      <span class="warn-text">
+                          {[
+                              ["framing", l.err_framing],
+                              ["overrun", l.err_hw_overrun],
+                              ["queue overrun", l.err_queue_overrun],
+                              ["parity", l.err_parity],
+                              ["break", l.err_break],
+                          ]
+                              .filter(([, v]) => v)
+                              .map(([n, v]) => `${num(v as number)} ${n}`)
+                              .join(" · ")}
+                      </span>
+                  ) : (
+                      "none"
+                  ),
+              ],
+              [
+                  "CP2102N queues max",
+                  <span
+                      class={l.hold_cts ? "warn-text" : ""}
+                  >{`${num(l.out_queue_max)} B to stick · ${num(l.in_queue_max)} B from stick${l.hold_cts ? ` · held for CTS ${num(l.hold_cts)}×` : ""}`}</span>,
+              ],
+          ]
+        : [];
     return (
         <Card title="Flow control" actions={f.xoff_now ? <Chip tone="warn">Stick says XOFF</Chip> : <span class="muted small">XON/XOFF · USB OUT</span>}>
             <KV

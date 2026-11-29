@@ -12,7 +12,7 @@ import {Auth} from "./pages/Auth";
 import {Devices} from "./pages/Devices";
 import {Events} from "./pages/Events";
 import {Overview} from "./pages/Overview";
-import {radioProblem, radioState, stickName} from "./pages/Radios";
+import {radioProblem, radioState, stickName} from "./pages/radios";
 import {Settings} from "./pages/Settings";
 import {System} from "./pages/System";
 import {auth, awaitReboot, post, ROLE_CLIENT, reachable, rebootNeeded, refreshAll, setRadioPick, startPolling, status, toast} from "./store";
@@ -128,6 +128,9 @@ function TopRight() {
                     ...(r.index === 0 && net !== "unknown" ? [`Zigbee network ${net}`] : []),
                 ];
                 return (
+                    // The pill is a link (focusable, Enter clicks it); the span only hears that click bubble up and picks the radio.
+                    // biome-ignore lint/a11y/useKeyWithClickEvents: the link inside handles the keyboard, its click bubbles here
+                    // biome-ignore lint/a11y/noStaticElementInteractions: the interactive element is the link inside, not this span
                     <span key={r.index} onClick={() => setRadioPick(r.index)}>
                         <Pill tone={tone} label={PILL_LABEL[r.role] ?? r.name} title={parts.join(" · ")} href={href("overview")} />
                     </span>

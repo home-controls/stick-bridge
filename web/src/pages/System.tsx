@@ -8,8 +8,8 @@ import {Icon} from "../kit/icons";
 import {Card, Empty, KV, Seg, Stat} from "../kit/ui";
 import {api, atUptime, awaitReboot, bootEpoch, logText, pollLog, post, radioAt, resetEvents, status, toast, usePoll} from "../store";
 import type {DongleFw, DongleModel, FwCatalog, UpdateState, UpdateTrain} from "../types";
-import {LogStorage, StoredLog} from "./LogStore";
-import {cap, clientOf, stickName, UsbCard} from "./Radios";
+import {LogStorage, StoredLog} from "./LogStorage";
+import {cap, clientOf, stickName, UsbCard} from "./radios";
 
 const TRAIN_NAME: Record<UpdateTrain, string> = {stable: "stable", rc: "release-candidate", custom: "custom"};
 

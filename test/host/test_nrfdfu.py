@@ -343,9 +343,8 @@ class Dongle:
         if self.stray_before == self.replies:
             self.emit(bytes([OP_RSP, OP_PING, SUCCESS, 0x77]), 0.1)  # an old ping answer
             self.emit(b"\x13\x37", 0.1)
-        if self.garbage_before == self.replies:
-            if self.dtr:
-                self.out.append((self.now + 0.1, bytes([0x41, ESC, 0x42, 0x43, END, 0x99, 0x98, END])))
+        if self.garbage_before == self.replies and self.dtr:
+            self.out.append((self.now + 0.1, bytes([0x41, ESC, 0x42, 0x43, END, 0x99, 0x98, END])))
         if self.lose_reply == self.replies:
             return
         self.emit(bytes([OP_RSP, op, result]) + payload, delay)
@@ -540,9 +539,8 @@ class Dongle:
         if ic is None:
             return self.reply(OP_EXECUTE, INVALID_OBJECT)
         ext = self.prevalidate(ic)
-        if ext is None:
-            if "app_size" not in ic or ic.get("type") != 0:
-                ext = EXT_INIT_INVALID
+        if ext is None and ("app_size" not in ic or ic.get("type") != 0):
+            ext = EXT_INIT_INVALID
         if ext is not None:
             return self.reply(OP_EXECUTE, EXT, bytes([ext]))
         if ic["app_size"] > self.app_max:

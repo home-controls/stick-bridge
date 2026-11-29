@@ -84,13 +84,13 @@ def gcf_v90(size=30000, seed=3) -> bytes:
 
 
 def parse(img: bytes) -> dict:
-    magic, ftype, addr, size, c8 = struct.unpack_from("<IBIIB", img)
+    _magic, ftype, addr, size, c8 = struct.unpack_from("<IBIIB", img)
     off, c32 = 14, 0
     if ftype == 60:
         c32 = struct.unpack_from("<I", img, 14 + 24)[0]
     elif ftype == 90:
         c32, off = struct.unpack_from("<I", img, 14)[0], 18
-    return dict(type=ftype, target=addr, size=size, crc8=c8, crc32=c32, off=off, payload=img[off : off + size])
+    return {"type": ftype, "target": addr, "size": size, "crc8": c8, "crc32": c32, "off": off, "payload": img[off : off + size]}
 
 
 # ---------------------------------------------------------------- SLIP (independent of the C code)
@@ -189,29 +189,29 @@ class Stick:
         self.version = self.old
         self.flashed = False
         self.app_crc = 0x0BADC0DE
-        o = dict(
-            wdog_works=wdog_works,
-            reset_to_app=reset_to_app,
-            enum_ms=enum_ms,
-            announce=announce,
-            chatter=chatter,
-            new_answers=new_answers,
-            drop_page=drop_page,
-            drop_bytes=drop_bytes,
-            lose_get=lose_get,
-            oob_at=oob_at,
-            oob_always=oob_always,
-            commit_ms=commit_ms,
-            never_valid=never_valid,
-            reset_before_valid=reset_before_valid,
-            chunk=chunk,
-            refuse=refuse,
-            corrupt_resp=corrupt_resp,
-            drop_req=drop_req,
-            v3_oob_at=v3_oob_at,
-            bad_image=bad_image,
-            verify_ms=verify_ms,
-        )
+        o = {
+            "wdog_works": wdog_works,
+            "reset_to_app": reset_to_app,
+            "enum_ms": enum_ms,
+            "announce": announce,
+            "chatter": chatter,
+            "new_answers": new_answers,
+            "drop_page": drop_page,
+            "drop_bytes": drop_bytes,
+            "lose_get": lose_get,
+            "oob_at": oob_at,
+            "oob_always": oob_always,
+            "commit_ms": commit_ms,
+            "never_valid": never_valid,
+            "reset_before_valid": reset_before_valid,
+            "chunk": chunk,
+            "refuse": refuse,
+            "corrupt_resp": corrupt_resp,
+            "drop_req": drop_req,
+            "v3_oob_at": v3_oob_at,
+            "bad_image": bad_image,
+            "verify_ms": verify_ms,
+        }
         self.__dict__.update(o)
         self.received = bytearray(len(self.f["payload"]))
         self.pages_got = set()
@@ -673,14 +673,14 @@ def main():
     build()
     v1 = gcf_v1()
     v3 = gcf_v3()
-    D2, D3 = 2, 3
+    dev2, dev3 = 2, 3
 
     # ---- the file checker
     gcheck(
         "ConBee II file",
         v1,
         NAME2,
-        D2,
+        dev2,
         extra=lambda r: (
             None
             if (r["type"], r["proto"], r["device"], r["platform"], r["target"], r["data_size"], r["name_version"]) == (1, 1, 2, 7, 0x5000, 40000, NEW2)
@@ -692,7 +692,7 @@ def main():
         "ConBee III file (CRC-8 + container CRC-32 checked)",
         v3,
         NAME3,
-        D3,
+        dev3,
         extra=lambda r: (
             None
             if (r["type"], r["proto"], r["device"], r["platform"], r["product"], r["crc_checked"]) == (60, 3, 3, 9, 0xDEC0DE03, 1)
@@ -700,31 +700,31 @@ def main():
             else r
         ),
     )
-    gcheck("ConBee II file for a ConBee III stick", v1, NAME2, D3, err_has="for a ConBee II")
-    gcheck("ConBee III file for a ConBee II stick", v3, NAME3, D2, err_has="for a ConBee III")
-    gcheck("name platform 0x07 on a ConBee III container", v3, NAME2, D3, err_has="file name says platform 0x07")
-    gcheck("header CRC-8 wrong", gcf_v3(bad_crc8=True), NAME3, D3, err_has="CRC-8")
+    gcheck("ConBee II file for a ConBee III stick", v1, NAME2, dev3, err_has="for a ConBee II")
+    gcheck("ConBee III file for a ConBee II stick", v3, NAME3, dev2, err_has="for a ConBee III")
+    gcheck("name platform 0x07 on a ConBee III container", v3, NAME2, dev3, err_has="file name says platform 0x07")
+    gcheck("header CRC-8 wrong", gcf_v3(bad_crc8=True), NAME3, dev3, err_has="CRC-8")
     flipped = bytearray(v3)
     flipped[5000] ^= 0x10
-    gcheck("one flipped bit in the container", bytes(flipped), NAME3, D3, err_has="damaged")
-    gcheck("container CRC-32 wrong (CRC-8 fixed up)", gcf_v3(bad_trailer=True), NAME3, D3, err_has="CRC-32")
-    gcheck("Hive container", gcf_v3(product=0xDEC0DE02), NAME3, D3, err_has="Hive")
-    gcheck("ConBee II file cut short", v1[:-100], NAME2, D2, err_has="cut short")
-    gcheck("junk after a ConBee II file", v1 + b"\0" * 10, NAME2, D2, err_has="junk")
-    gcheck("not a GCF", b"\x7fELF" + bytes(100), NAME2, D2, err_has="Not a GCF")
-    gcheck("too short", b"\xed\xfe\xfe\xca\x01", NAME2, D2, err_has="too short")
-    gcheck("bootloader update (type 80)", gcf_v1(ftype=80), NAME2, D2, err_has="bootloader itself")
-    gcheck("ConBee I file (type 1 at 0)", gcf_v1(addr=0), "deCONZ_Rev_0x26390500.bin.GCF", D2, err_has="ConBee I")
-    gcheck("RaspBee II file", v1, "deCONZ_RaspBeeII_0x26780700.bin.GCF", D2, err_has="RaspBee")
+    gcheck("one flipped bit in the container", bytes(flipped), NAME3, dev3, err_has="damaged")
+    gcheck("container CRC-32 wrong (CRC-8 fixed up)", gcf_v3(bad_trailer=True), NAME3, dev3, err_has="CRC-32")
+    gcheck("Hive container", gcf_v3(product=0xDEC0DE02), NAME3, dev3, err_has="Hive")
+    gcheck("ConBee II file cut short", v1[:-100], NAME2, dev2, err_has="cut short")
+    gcheck("junk after a ConBee II file", v1 + b"\0" * 10, NAME2, dev2, err_has="junk")
+    gcheck("not a GCF", b"\x7fELF" + bytes(100), NAME2, dev2, err_has="Not a GCF")
+    gcheck("too short", b"\xed\xfe\xfe\xca\x01", NAME2, dev2, err_has="too short")
+    gcheck("bootloader update (type 80)", gcf_v1(ftype=80), NAME2, dev2, err_has="bootloader itself")
+    gcheck("ConBee I file (type 1 at 0)", gcf_v1(addr=0), "deCONZ_Rev_0x26390500.bin.GCF", dev2, err_has="ConBee I")
+    gcheck("RaspBee II file", v1, "deCONZ_RaspBeeII_0x26780700.bin.GCF", dev2, err_has="RaspBee")
     gcheck(
         "type 90 named for ConBee III",
         gcf_v90(),
         NAME3,
-        D3,
+        dev3,
         extra=lambda r: None if r["data_offset"] == 18 and r["crc32"] == 0x11223344 and r["data_size"] == 30000 else r,
     )
-    gcheck("type 90 without a version in the name", gcf_v90(), "firmware.GCF", D3, err_has="type 90")
-    gcheck("no version in the name: header decides", v1, "firmware.gcf", D2, extra=lambda r: None if r["name_version"] == 0 else r)
+    gcheck("type 90 without a version in the name", gcf_v90(), "firmware.GCF", dev3, err_has="type 90")
+    gcheck("no version in the name: header decides", v1, "firmware.gcf", dev2, extra=lambda r: None if r["name_version"] == 0 else r)
 
     reals = []
     files = [(Path(a).name, Path(a).read_bytes()) for a in sys.argv[1:]]
@@ -732,7 +732,7 @@ def main():
         if not files:
             files = fetch_real(Path(td))
     for name, data in files:
-        dev = D3 if "ConBeeIII" in name else D2
+        dev = dev3 if "ConBeeIII" in name else dev2
         r = gcheck(
             f"real {name}",
             data,
@@ -742,7 +742,7 @@ def main():
                 None if (r["data_size"] == len(d) - 14 and (r["crc_checked"] if "ConBeeIII" in n else r["type"] == 1 and r["target"] == 0x5000)) else r
             ),
         )
-        gcheck(f"real {name} refused for the other stick", data, name, D2 if dev == D3 else D3, err_has="the attached stick")
+        gcheck(f"real {name} refused for the other stick", data, name, dev2 if dev == dev3 else dev3, err_has="the attached stick")
         if r["check"] == "":
             reals.append((name, data, dev))
 
@@ -754,7 +754,7 @@ def main():
         "ConBee II: watchdog reset, USB re-enumerates twice, V1 upload",
         v1,
         NAME2,
-        D2,
+        dev2,
         Stick(2, v1, NAME2),
         extra=lambda r, s: (
             None
@@ -768,7 +768,7 @@ def main():
         "ConBee III: watchdog reset, port stays, V3 upload",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3),
         extra=lambda r, s: (
             None
@@ -781,7 +781,7 @@ def main():
         "ConBee III bootloader announces itself: no 6 s wait",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3, announce=True),
         extra=lambda r, s: None if s.t_update is not None and s.t_update < 3000 else f"update at {s.t_update}",
     )
@@ -789,7 +789,7 @@ def main():
         "ConBee II already in its bootloader",
         v1,
         NAME2,
-        D2,
+        dev2,
         Stick(2, v1, NAME2, start_in="bl"),
         extra=lambda r, s: None if r["entered"] == "already in the bootloader" and r["before"] == 0 and r["reopens"] == 1 else r,
     )
@@ -797,41 +797,47 @@ def main():
         "ConBee III already in its bootloader",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3, start_in="bl"),
         extra=lambda r, s: None if r["entered"] == "already in the bootloader" and r["bootloader"] == BTL3 and s.wdog_count == 0 else r,
     )
-    flash("ConBee II firmware chatters (unsolicited frames)", v1, NAME2, D2, Stick(2, v1, NAME2, chatter=True))
+    flash("ConBee II firmware chatters (unsolicited frames)", v1, NAME2, dev2, Stick(2, v1, NAME2, chatter=True))
     flash(
         "progress reported",
         v1,
         NAME2,
-        D2,
+        dev2,
         Stick(2, v1, NAME2),
         extra=lambda r, s: None if r["progress"] and r["progress"][-1] == ("upload", 40000, 40000) else r["progress"][-3:],
     )
     small = gcf_v1(300)
-    flash("ConBee II two-page image", small, NAME2, D2, Stick(2, small, NAME2))
+    flash("ConBee II two-page image", small, NAME2, dev2, Stick(2, small, NAME2))
     exact = gcf_v1(256 * 20)
-    flash("ConBee II image of whole pages", exact, NAME2, D2, Stick(2, exact, NAME2))
+    flash("ConBee II image of whole pages", exact, NAME2, dev2, Stick(2, exact, NAME2))
     odd = gcf_v3(12345)
-    flash("ConBee III odd-sized image, 480-byte chunks", odd, NAME3, D3, Stick(3, odd, NAME3, chunk=480))
+    flash("ConBee III odd-sized image, 480-byte chunks", odd, NAME3, dev3, Stick(3, odd, NAME3, chunk=480))
     for name, data, dev in reals:
         flash(f"real {name}", data, name, dev, Stick(dev, data, name))
 
     # ---- refused before touching the stick
-    untouched = lambda r, s: None if s.writes == 0 else f"{s.writes} writes"
-    flash("ConBee III file on a ConBee II: refused untouched", v3, NAME3, D2, Stick(2, v1, NAME2), expect_ok=False, err_has="for a ConBee III", extra=untouched)
-    flash("ConBee II file on a ConBee III: refused untouched", v1, NAME2, D3, Stick(3, v3, NAME3), expect_ok=False, err_has="for a ConBee II", extra=untouched)
+    def untouched(r, s):
+        return None if s.writes == 0 else f"{s.writes} writes"
+
+    flash(
+        "ConBee III file on a ConBee II: refused untouched", v3, NAME3, dev2, Stick(2, v1, NAME2), expect_ok=False, err_has="for a ConBee III", extra=untouched
+    )
+    flash(
+        "ConBee II file on a ConBee III: refused untouched", v1, NAME2, dev3, Stick(3, v3, NAME3), expect_ok=False, err_has="for a ConBee II", extra=untouched
+    )
     bad = gcf_v3(bad_crc8=True)
-    flash("damaged CRC-8: refused untouched", bad, NAME3, D3, Stick(3, v3, NAME3), expect_ok=False, err_has="CRC-8", extra=untouched)
+    flash("damaged CRC-8: refused untouched", bad, NAME3, dev3, Stick(3, v3, NAME3), expect_ok=False, err_has="CRC-8", extra=untouched)
     bad = gcf_v3(bad_trailer=True)
-    flash("damaged CRC-32: refused untouched", bad, NAME3, D3, Stick(3, v3, NAME3), expect_ok=False, err_has="CRC-32", extra=untouched)
+    flash("damaged CRC-32: refused untouched", bad, NAME3, dev3, Stick(3, v3, NAME3), expect_ok=False, err_has="CRC-32", extra=untouched)
     flash(
         "FTDI stick is really a ConBee I (platform 0x05): refused, no watchdog request",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3, app_platform=0x05),
         expect_ok=False,
         err_has="platform 0x05",
@@ -843,7 +849,7 @@ def main():
         "ConBee III firmware ignores the watchdog request",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3, wdog_works=False),
         expect_ok=False,
         err_has="never entered its bootloader",
@@ -853,7 +859,7 @@ def main():
         "ConBee II resets but comes back in the app",
         v1,
         NAME2,
-        D2,
+        dev2,
         Stick(2, v1, NAME2, wdog_works=False, reset_to_app=True),
         expect_ok=False,
         err_has="never entered",
@@ -863,18 +869,18 @@ def main():
         "ConBee II never re-enumerates after the reset",
         v1,
         NAME2,
-        D2,
+        dev2,
         Stick(2, v1, NAME2, enum_ms=None),
         expect_ok=False,
         err_has="didn't come back",
         extra=lambda r, s: None if r["attempts"] == 1 else r,
     )
-    flash("ConBee II re-enumerates slowly (8 s)", v1, NAME2, D2, Stick(2, v1, NAME2, enum_ms=8000))
+    flash("ConBee II re-enumerates slowly (8 s)", v1, NAME2, dev2, Stick(2, v1, NAME2, enum_ms=8000))
     flash(
         "short budget: gives up in time",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3, wdog_works=False),
         budget=10000,
         expect_ok=False,
@@ -886,7 +892,7 @@ def main():
         "V1: page out of range once: whole sequence retried",
         v1,
         NAME2,
-        D2,
+        dev2,
         Stick(2, v1, NAME2, oob_at=60),
         extra=lambda r, s: None if r["attempts"] == 2 and r["entered"] == "already in the bootloader" else r,
     )
@@ -894,7 +900,7 @@ def main():
         "V1: page out of range every time",
         v1,
         NAME2,
-        D2,
+        dev2,
         Stick(2, v1, NAME2, oob_at=60, oob_always=True),
         expect_ok=False,
         err_has="past the end",
@@ -904,18 +910,23 @@ def main():
         "V1: 10 bytes of a page lost: the stick asks again",
         v1,
         NAME2,
-        D2,
+        dev2,
         Stick(2, v1, NAME2, drop_page=77),
         extra=lambda r, s: None if r["resent"] == 1 and r["attempts"] == 1 else r,
     )
     flash(
-        "V1: a GET request garbled: the stick asks again", v1, NAME2, D2, Stick(2, v1, NAME2, lose_get=33), extra=lambda r, s: None if r["attempts"] == 1 else r
+        "V1: a GET request garbled: the stick asks again",
+        v1,
+        NAME2,
+        dev2,
+        Stick(2, v1, NAME2, lose_get=33),
+        extra=lambda r, s: None if r["attempts"] == 1 else r,
     )
     flash(
         "V3: data request out of range: answered with status 1",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3, v3_oob_at=40),
         extra=lambda r, s: None if r["attempts"] == 1 and any("status 1" in x for x in r["logs"]) else r,
     )
@@ -923,7 +934,7 @@ def main():
         "V3: a data response corrupted: the stick asks again",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3, corrupt_resp=25),
         extra=lambda r, s: None if r["resent"] == 1 and r["attempts"] == 1 else r,
     )
@@ -931,7 +942,7 @@ def main():
         "V3: a data request garbled: the stick asks again",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3, drop_req=70),
         extra=lambda r, s: None if r["attempts"] == 1 else r,
     )
@@ -939,18 +950,18 @@ def main():
         "V1: commit never confirmed (60 s)",
         v1,
         NAME2,
-        D2,
+        dev2,
         Stick(2, v1, NAME2, never_valid=True),
         expect_ok=False,
         err_has="#VALID CRC",
         extra=lambda r, s: None if r["in_bootloader"] and s.now > 60000 else r,
     )
-    flash("V1: commit takes 45 s", v1, NAME2, D2, Stick(2, v1, NAME2, commit_ms=45000))
+    flash("V1: commit takes 45 s", v1, NAME2, dev2, Stick(2, v1, NAME2, commit_ms=45000))
     flash(
         "V1: the reset cuts the commit message off",
         v1,
         NAME2,
-        D2,
+        dev2,
         Stick(2, v1, NAME2, reset_before_valid=True),
         extra=lambda r, s: None if any("before its verdict" in x for x in r["logs"]) else r,
     )
@@ -958,7 +969,7 @@ def main():
         "V3: bootloader refuses the update",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3, refuse=True),
         expect_ok=False,
         err_has="refused the update (status 1)",
@@ -968,18 +979,18 @@ def main():
         "V3: image rejected (bad app CRC), stays in the bootloader",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3, bad_image=True),
         expect_ok=False,
         err_has="doesn't answer",
         extra=lambda r, s: None if r["in_bootloader"] and not r["app_crc_ok"] else r,
     )
-    flash("new firmware silent", v1, NAME2, D2, Stick(2, v1, NAME2, new_answers=False), expect_ok=False, err_has="doesn't answer")
+    flash("new firmware silent", v1, NAME2, dev2, Stick(2, v1, NAME2, new_answers=False), expect_ok=False, err_has="doesn't answer")
     flash(
         "new firmware reports another version",
         v3,
         NAME3,
-        D3,
+        dev3,
         Stick(3, v3, NAME3, new=0x26490900),
         expect_ok=False,
         err_has="not the file's",

@@ -40,7 +40,7 @@ def lfsr(n: int) -> list[int]:
 
 
 def randomise(data: bytes) -> bytes:
-    return bytes(b ^ r for b, r in zip(data, lfsr(len(data))))
+    return bytes(b ^ r for b, r in zip(data, lfsr(len(data)), strict=True))
 
 
 def stuff(raw: bytes) -> bytes:
@@ -445,7 +445,7 @@ def fuzz_trace(path: Path, seed: int) -> None:
     """Random bytes, valid frames cut short, reserved bytes in bursts: the decoder must just survive."""
     rnd = random.Random(seed)
     s = Script()
-    for i in range(6000):
+    for _ in range(6000):
         d = rnd.choice((HOST, NCP))
         kind = rnd.random()
         if kind < 0.3:

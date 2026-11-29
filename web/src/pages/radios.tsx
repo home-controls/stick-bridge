@@ -463,7 +463,7 @@ export function RadiosSettingsCard() {
         void loadConfig().catch(() => undefined);
     }, [sigLive, sigCfg]);
 
-    if (!c || !c.radios) return null; // firmware before 1.0.23
+    if (!c?.radios) return null; // firmware before 1.0.23
     if (!d || !base)
         return (
             <Card title="Radios" class="span-all">
@@ -701,7 +701,9 @@ export function RadiosSettingsCard() {
                     </Field>
                 </div>
                 <div class="form-actions">
-                    <button class="btn primary">Save radios</button>
+                    <button type="submit" class="btn primary">
+                        Save radios
+                    </button>
                     <button type="button" class="btn" onClick={() => startOver(c)}>
                         Undo changes
                     </button>

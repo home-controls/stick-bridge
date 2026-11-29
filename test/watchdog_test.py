@@ -8,6 +8,7 @@ reason it reports for the restart.
 
 import sys
 import time
+from pathlib import Path
 
 import requests
 
@@ -19,7 +20,7 @@ ok_all = True
 
 def login():
     s = requests.Session()
-    s.post(f"{B}/api/login", json={"password": open(PW).read().strip()}, headers=X, timeout=10).raise_for_status()
+    s.post(f"{B}/api/login", json={"password": Path(PW).read_text().strip()}, headers=X, timeout=10).raise_for_status()
     return s
 
 
