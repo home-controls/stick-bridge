@@ -1,0 +1,22 @@
+# Python lint and format, the same file in every Home Controls repository (docs/CODE_STYLE.md).
+# CI runs `ruff check .` and `ruff format --check .` with the version in .github/ci/requirements.txt;
+# `ruff check --fix . && ruff format .` fixes what it can.
+line-length = 160
+target-version = "py312"
+extend-exclude = ["**/node_modules", "build", "managed_components"]
+
+[format]
+quote-style = "double"
+
+[lint]
+# pycodestyle, Pyflakes, import order, pep8-naming, pyupgrade, bugbear, simplify, comprehensions,
+# Ruff's own, Pylint errors, async pitfalls
+select = ["E", "W", "F", "I", "N", "UP", "B", "SIM", "C4", "RUF", "PLE", "ASYNC"]
+ignore = [
+    "E501",   # the formatter owns line length; a long string or URL may run over
+    "RUF001", # en dashes, arrows and degree signs are text, not lookalikes
+    "RUF002",
+    "RUF003",
+    "SIM105", # try/except/pass reads as plainly as contextlib.suppress
+    "SIM108", # a ternary isn't always clearer than an if/else
+]

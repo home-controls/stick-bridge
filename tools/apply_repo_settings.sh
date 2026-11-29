@@ -117,9 +117,9 @@ ruleset main '{
     {"type": "required_status_checks", "parameters": {
       "strict_required_status_checks_policy": true, "do_not_enforce_on_create": false,
       "required_status_checks": [
-        {"context": "Host tests (ASan + UBSan)", "integration_id": 15368},
-        {"context": "Dashboard page", "integration_id": 15368},
-        {"context": "Version, workflows, privacy", "integration_id": 15368},
+        {"context": "C: host tests (ASan + UBSan)", "integration_id": 15368},
+        {"context": "Web page: lint, types, build", "integration_id": 15368},
+        {"context": "Repository: version, lint, workflows, privacy", "integration_id": 15368},
         {"context": "Firmware", "integration_id": 15368}]}}]}'
 ruleset release-tags-immutable '{
   "name": "release-tags-immutable", "target": "tag", "enforcement": "active", "bypass_actors": [],

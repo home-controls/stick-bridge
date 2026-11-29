@@ -11,7 +11,7 @@
 
 ## Checklist
 
-- [ ] `web/` changed → `npm run build` run and `main/web/index.html` committed
+- [ ] `web/` changed → `npm run check` passes in `web/` and `main/web/index.html` committed
 - [ ] Users will notice → line added to `CHANGELOG.md` (under 500 bytes per version)
 - [ ] No personal data (real IEEE addresses, keys, serials, MACs, public IPs) in code, tests or screenshots
 - [ ] No identifier from `docs/COMPATIBILITY.md` renamed
