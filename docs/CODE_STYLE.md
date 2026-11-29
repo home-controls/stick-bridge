@@ -58,8 +58,9 @@ Every repository has the same two workflows, `.github/workflows/ci.yml` (`CI`) a
   from the event reaches a script through `env:`, never `${{ }}` inside `run:`. zizmor audits all of this.
 - Installs use the lockfile and run no install scripts (`npm ci --ignore-scripts`, `pip install --require-hashes`).
 - A newer push to a pull request cancels its running check; a push to main or a release's run is never cancelled.
-- Where a repository may use the organisation's self-hosted runner, pull requests from forks and from Dependabot always
-  run on GitHub's hosted runners, and so does every release.
+- Jobs run on the organisation's self-hosted runners (label `self-hosted`), except those that need Docker or a
+  container (add-on lint, images, firmware). Pull requests from forks and from Dependabot always run on GitHub's hosted
+  runners, and so does every release.
 
 The jobs, and the names they report as checks (the names the `main` ruleset requires). A repository has the jobs that
 apply to it, in this order:
