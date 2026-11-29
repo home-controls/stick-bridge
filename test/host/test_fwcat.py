@@ -8,6 +8,7 @@ must match Python's json.load).
 With no files it fetches Nerivec/silabs-firmware-builder's ?per_page=2 and /releases/latest into a
 temporary folder (public API, no token).
 """
+
 import json
 import subprocess
 import sys
@@ -40,15 +41,29 @@ def expected(path: Path) -> list[str]:
         for a in r["assets"]:
             d = a.get("digest") or ""
             sha = d[7:] if d.startswith("sha256:") and len(d) == 71 else ""
-            out.append(f"{i}|{r['tag_name'][:47]}|{int(r['prerelease'])}|{a['name'][:111]}|{a['size']}|{sha}|"
-                       f"{a['browser_download_url'][:255]}")
+            out.append(f"{i}|{r['tag_name'][:47]}|{int(r['prerelease'])}|{a['name'][:111]}|{a['size']}|{sha}|{a['browser_download_url'][:255]}")
     return out
 
 
 def main() -> int:
-    r = wsl("gcc", "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-variable",
-            "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-I", wsl_path(MAIN),
-            wsl_path(HERE / "fwcat_harness.c"), wsl_path(MAIN / "fwcat_core.c"), "-o", EXE)
+    r = wsl(
+        "gcc",
+        "-std=gnu11",
+        "-O1",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wno-unused-variable",
+        "-fsanitize=address,undefined",
+        "-fno-sanitize-recover=all",
+        "-I",
+        wsl_path(MAIN),
+        wsl_path(HERE / "fwcat_harness.c"),
+        wsl_path(MAIN / "fwcat_core.c"),
+        "-o",
+        EXE,
+    )
     if r.returncode:
         print(r.stdout, r.stderr)
         return 1
@@ -60,8 +75,7 @@ def main() -> int:
     if not files:
         tmp = tempfile.TemporaryDirectory()
         for name, url in (("releases.json", API + "?per_page=2"), ("latest.json", API + "/latest")):
-            req = urllib.request.Request(url, headers={"User-Agent": "zigbee-eth-bridge-test",
-                                                        "Accept": "application/vnd.github+json"})
+            req = urllib.request.Request(url, headers={"User-Agent": "zigbee-eth-bridge-test", "Accept": "application/vnd.github+json"})
             p = Path(tmp.name) / name
             try:
                 p.write_bytes(urllib.request.urlopen(req, timeout=30).read())

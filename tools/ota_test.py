@@ -21,7 +21,6 @@ import json
 import os
 import queue
 import re
-import sys
 import threading
 import time
 import urllib.request
@@ -38,21 +37,28 @@ BASE_VER = "1.0.12+test"
 def patched(img: bytes, version=None, project=None, chip=None) -> bytes:
     b = bytearray(img)
     if version is not None:
-        b[VER_AT:VER_AT + 32] = version.encode().ljust(32, b"\0")
+        b[VER_AT : VER_AT + 32] = version.encode().ljust(32, b"\0")
     if project is not None:
-        b[PROJ_AT:PROJ_AT + 32] = project.encode().ljust(32, b"\0")
+        b[PROJ_AT : PROJ_AT + 32] = project.encode().ljust(32, b"\0")
     if chip is not None:
         b[12:14] = chip.to_bytes(2, "little")
     return bytes(b)
 
 
 def image_version(img: bytes) -> str:
-    return img[VER_AT:VER_AT + 32].split(b"\0")[0].decode()
+    return img[VER_AT : VER_AT + 32].split(b"\0")[0].decode()
 
 
 def manifest(version, img, file, **over):
-    m = {"version": version, "file": file, "size": len(img), "md5": hashlib.md5(img).hexdigest(),
-         "sha256": hashlib.sha256(img).hexdigest(), "date": "2026-11-21", "notes": "OTA test"}
+    m = {
+        "version": version,
+        "file": file,
+        "size": len(img),
+        "md5": hashlib.md5(img).hexdigest(),
+        "sha256": hashlib.sha256(img).hexdigest(),
+        "date": "2026-11-21",
+        "notes": "OTA test",
+    }
     m.update(over)
     return m
 
@@ -140,42 +146,100 @@ class Server:
         add("manifest size 10 MB", [r"manifest is incomplete"], mf=("json", manifest(v(1), img(1), "img/x.bin", size=10_000_000)))
         add("manifest version 40 chars", [r"manifest is incomplete"], mf=("json", manifest("9." * 20, img(1), "img/x.bin")))
         add("manifest server hangs", [r"Update check failed: no answer"], timeout=70, mf=("hang", 40))
-        add("manifest redirect", [r"Release on git: 1\.0\.0 \(running [^)]+\)$"], mf=("redirect", "/real/manifest.json"),
-            real=manifest("1.0.0", base, "img/x.bin"))
+        add(
+            "manifest redirect",
+            [r"Release on git: 1\.0\.0 \(running [^)]+\)$"],
+            mf=("redirect", "/real/manifest.json"),
+            real=manifest("1.0.0", base, "img/x.bin"),
+        )
         add("manifest redirect loop", [r"Update check failed: too many redirects"], mf=("redirect", "/manifest.json"))
         add("manifest 6 KB notes, older", [r"Release on git: 1\.0\.1 \(running [^)]+\)$"], mf=("json", manifest("1.0.1", base, "img/x.bin", notes="n" * 6000)))
         # --- the download (manifest fine, image wrong)
         add("MD5 mismatch", [r"failed: MD5 doesn't match"], mf=("json", manifest(v(10), img(10), "img/i.bin", md5="0" * 32)), image=("ok", img(10)))
         add("SHA-256 mismatch", [r"failed: SHA-256 doesn't match"], mf=("json", manifest(v(11), img(11), "img/i.bin", sha256="0" * 64)), image=("ok", img(11)))
-        add("size bigger than download", [r"size doesn't match the release"], mf=("json", manifest(v(12), img(12), "img/i.bin", size=len(base) + 4096)), image=("ok", img(12)))
+        add(
+            "size bigger than download",
+            [r"size doesn't match the release"],
+            mf=("json", manifest(v(12), img(12), "img/i.bin", size=len(base) + 4096)),
+            image=("ok", img(12)),
+        )
         add("truncated (Content-Length)", [r"failed: the download stopped early"], mf=("json", manifest(v(13), img(13), "img/i.bin")), image=("cut", img(13)))
         add("truncated (chunked)", [r"failed: the download stopped early"], mf=("json", manifest(v(14), img(14), "img/i.bin")), image=("chunk_cut", img(14)))
-        add("extra bytes (chunked)", [r"failed: the download is bigger than the release"], mf=("json", manifest(v(15), img(15), "img/i.bin")), image=("chunk_extra", img(15)))
+        add(
+            "extra bytes (chunked)",
+            [r"failed: the download is bigger than the release"],
+            mf=("json", manifest(v(15), img(15), "img/i.bin")),
+            image=("chunk_extra", img(15)),
+        )
         add("image 404", [r"failed: the download answered with an error"], mf=("json", manifest(v(16), img(16), "img/i.bin")), image=("status", 404))
         x = patched(base, version=v(17), chip=0)
         add("image for another chip", [r"failed: Firmware is for a different chip"], mf=("json", manifest(v(17), x, "img/i.bin")), image=("ok", x))
         x = patched(base, version=v(18), project="twisted_lamp")
-        add("image of another project", [r"failed: Firmware is not a Zigbee Ethernet bridge image"], mf=("json", manifest(v(18), x, "img/i.bin")), image=("ok", x))
+        add(
+            "image of another project",
+            [r"failed: Firmware is not a Zigbee Ethernet bridge image"],
+            mf=("json", manifest(v(18), x, "img/i.bin")),
+            image=("ok", x),
+        )
         x = img(99)
         add("image version != manifest", [r"failed: the image's version isn't the release's"], mf=("json", manifest(v(19), x, "img/i.bin")), image=("ok", x))
         x = os.urandom(300_000)
         add("not a firmware image", [r"failed: Not an ESP32 firmware image"], mf=("json", manifest(v(20), x, "img/i.bin")), image=("ok", x))
         x = img(21)  # version patched after the build: its own appended SHA-256 no longer matches
         add("corrupt image, hashes match", [r"failed: the image failed its own verification"], mf=("json", manifest(v(21), x, "img/i.bin")), image=("ok", x))
-        add("server stalls mid-download", [r"failed: the download stopped early"], timeout=90, mf=("json", manifest(v(22), img(22), "img/i.bin")), image=("stall", img(22)))
-        add("server drips 2 KB/s", [r"failed: the download took too long"], timeout=100, mf=("json", manifest(v(23), img(23), "img/i.bin")), image=("drip", img(23)))
-        add("power cut mid-download", [r"App version: +" + re.escape(BASE_VER), r"Release on git"], timeout=90,
-            mf=("json", manifest(v(26), img(26), "img/i.bin")), image=("powercut", img(26)), after_boot=True)
+        add(
+            "server stalls mid-download",
+            [r"failed: the download stopped early"],
+            timeout=90,
+            mf=("json", manifest(v(22), img(22), "img/i.bin")),
+            image=("stall", img(22)),
+        )
+        add(
+            "server drips 2 KB/s",
+            [r"failed: the download took too long"],
+            timeout=100,
+            mf=("json", manifest(v(23), img(23), "img/i.bin")),
+            image=("drip", img(23)),
+        )
+        add(
+            "power cut mid-download",
+            [r"App version: +" + re.escape(BASE_VER), r"Release on git"],
+            timeout=90,
+            mf=("json", manifest(v(26), img(26), "img/i.bin")),
+            image=("powercut", img(26)),
+            after_boot=True,
+        )
         # --- firmware that installs fine but doesn't work: must roll back by itself
-        add("new firmware crashes at boot", [r"verified .* rebooting", r"crashing at boot on purpose", r"App version: +" + re.escape(BASE_VER),
-            r"didn't start properly and was rolled back"], timeout=120, mf=("json", manifest(image_version(self.crash), self.crash, "img/i.bin")),
-            image=("ok", self.crash), crash=True)
-        add("new firmware has no network", [r"verified .* rebooting", r"no network on purpose", r"Trial failed after 120 s",
-            r"App version: +" + re.escape(BASE_VER), r"didn't start properly and was rolled back"], timeout=260,
-            mf=("json", manifest(image_version(self.nonet), self.nonet, "img/i.bin")), image=("ok", self.nonet))
+        add(
+            "new firmware crashes at boot",
+            [r"verified .* rebooting", r"crashing at boot on purpose", r"App version: +" + re.escape(BASE_VER), r"didn't start properly and was rolled back"],
+            timeout=120,
+            mf=("json", manifest(image_version(self.crash), self.crash, "img/i.bin")),
+            image=("ok", self.crash),
+            crash=True,
+        )
+        add(
+            "new firmware has no network",
+            [
+                r"verified .* rebooting",
+                r"no network on purpose",
+                r"Trial failed after 120 s",
+                r"App version: +" + re.escape(BASE_VER),
+                r"didn't start properly and was rolled back",
+            ],
+            timeout=260,
+            mf=("json", manifest(image_version(self.nonet), self.nonet, "img/i.bin")),
+            image=("ok", self.nonet),
+        )
         # --- and finally a good one
-        add(f"good release {self.release_ver}", [r"verified .* rebooting", r"App version: +" + re.escape(self.release_ver), r"Firmware confirmed"],
-            timeout=150, mf=("json", manifest(self.release_ver, self.release, "img/i.bin")), image=("ok", self.release), last=True)
+        add(
+            f"good release {self.release_ver}",
+            [r"verified .* rebooting", r"App version: +" + re.escape(self.release_ver), r"Firmware confirmed"],
+            timeout=150,
+            mf=("json", manifest(self.release_ver, self.release, "img/i.bin")),
+            image=("ok", self.release),
+            last=True,
+        )
         return S
 
     async def h_manifest(self, req):
@@ -230,12 +294,12 @@ class Server:
                 return r
             if kind == "drip":
                 for i in range(0, len(arg), 1024):
-                    await r.write(arg[i:i + 1024])
+                    await r.write(arg[i : i + 1024])
                     await asyncio.sleep(0.5)
                 return r
             if kind == "powercut":
                 for i in range(0, len(arg), 4096):
-                    await r.write(arg[i:i + 4096])
+                    await r.write(arg[i : i + 4096])
                     if i > len(arg) * 0.4:
                         self.board.reset()
                         await asyncio.sleep(5)
@@ -251,7 +315,7 @@ def bridge_version(host):
     try:
         with urllib.request.urlopen(f"http://{host}/api/state", timeout=5) as f:
             return json.load(f).get("version")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return f"unreachable ({e.__class__.__name__})"
 
 

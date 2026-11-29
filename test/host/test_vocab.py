@@ -6,6 +6,7 @@ space), product names ("SONOFF Dongle Plus MG24", "nRF52840 Dongle") and dongles
 
   python test_vocab.py
 """
+
 import re
 import sys
 from pathlib import Path

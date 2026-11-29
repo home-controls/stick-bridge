@@ -21,8 +21,8 @@ import argparse
 import datetime
 import hashlib
 import json
-import re
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -38,11 +38,11 @@ APP_DESC_MAGIC = 0xABCD5432
 def image_info(data: bytes) -> tuple[str, str]:
     if data[0] != 0xE9:
         sys.exit("not an ESP32 image")
-    magic = int.from_bytes(data[DESC:DESC + 4], "little")
+    magic = int.from_bytes(data[DESC : DESC + 4], "little")
     if magic != APP_DESC_MAGIC:
         sys.exit("no app description in the image")
-    version = data[DESC + 16:DESC + 48].split(b"\0")[0].decode()
-    project = data[DESC + 48:DESC + 80].split(b"\0")[0].decode()
+    version = data[DESC + 16 : DESC + 48].split(b"\0")[0].decode()
+    project = data[DESC + 48 : DESC + 80].split(b"\0")[0].decode()
     return version, project
 
 
@@ -51,9 +51,8 @@ def full_image(out: Path, version: str) -> Path:
     without ESP-IDF: esptool --chip esp32p4 write_flash 0x0 <file>. Needs esptool (ESP-IDF's Python has it)."""
     target = (out / f"zigbee_eth_bridge-{version}-full.bin").resolve()
     args = (HERE / "build" / "flash_args").read_text().split()  # flash mode/freq/size, then offset + file pairs
-    subprocess.run([sys.executable, "-m", "esptool", "--chip", "esp32p4", "merge_bin", "-o", str(target), *args],
-                   check=True, cwd=HERE / "build")
-    if target.read_bytes()[0x20000:0x20000 + IMAGE.stat().st_size] != IMAGE.read_bytes():
+    subprocess.run([sys.executable, "-m", "esptool", "--chip", "esp32p4", "merge_bin", "-o", str(target), *args], check=True, cwd=HERE / "build")
+    if target.read_bytes()[0x20000 : 0x20000 + IMAGE.stat().st_size] != IMAGE.read_bytes():
         sys.exit(f"{target.name} doesn't hold build/zigbee_eth_bridge.bin at 0x20000")
     return target
 
@@ -63,12 +62,17 @@ def main() -> None:
     notes = p.add_mutually_exclusive_group(required=True)
     notes.add_argument("--notes", help="what changed, shown on the bridge before installing")
     notes.add_argument("--notes-file", type=Path, help="the same, from a file (CHANGELOG.md's section: tools/release_info.py --notes)")
-    p.add_argument("--repo", default=None, help="a git checkout serving the images (its eth-bridge/ folder), "
-                   "else ZIGBEE_OTA, else ../zigbee-ota next to this repo")
-    p.add_argument("--github", action="store_true", help="publish as a GitHub release of this repo instead (gh CLI): "
-                   "the bridge's default update URL is releases/latest/download/manifest.json")
-    p.add_argument("--version", help="the version the image must say (default: version.txt; CI passes a release "
-                   "candidate's x.y.z-rcN, built with -DBRIDGE_VER)")
+    p.add_argument(
+        "--repo", default=None, help="a git checkout serving the images (its eth-bridge/ folder), else ZIGBEE_OTA, else ../zigbee-ota next to this repo"
+    )
+    p.add_argument(
+        "--github",
+        action="store_true",
+        help="publish as a GitHub release of this repo instead (gh CLI): the bridge's default update URL is releases/latest/download/manifest.json",
+    )
+    p.add_argument(
+        "--version", help="the version the image must say (default: version.txt; CI passes a release candidate's x.y.z-rcN, built with -DBRIDGE_VER)"
+    )
     p.add_argument("--assets-only", action="store_true", help="write release/<version>/ (as --github would) and publish nothing")
     p.add_argument("--commit", action="store_true", help="git add + commit in the repo")
     p.add_argument("--push", action="store_true", help="git push after committing")
@@ -103,8 +107,15 @@ def main() -> None:
     sha = hashlib.sha256(data).hexdigest()
     (out / name).write_bytes(data)
     (out / f"{name}.md5").write_text(f"{md5}  {name}\n", newline="\n")
-    manifest = {"version": version, "file": name, "size": len(data), "md5": md5, "sha256": sha,
-                "date": datetime.datetime.now(datetime.timezone.utc).date().isoformat(), "notes": a.notes.strip()}
+    manifest = {
+        "version": version,
+        "file": name,
+        "size": len(data),
+        "md5": md5,
+        "sha256": sha,
+        "date": datetime.datetime.now(datetime.UTC).date().isoformat(),
+        "notes": a.notes.strip(),
+    }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", newline="\n")
     print(f"release {version}: {len(data)} bytes, md5 {md5}, sha256 {sha[:16]}...")
     print(f"wrote {out / name}, {name}.md5 and manifest.json")
@@ -121,8 +132,9 @@ def main() -> None:
         if a.assets_only:
             print(f"wrote {len(files)} files to {out}")
             return
-        subprocess.run(["gh", "release", "create", f"v{version}", *files, "--title", f"Stick Bridge {version}",
-                        "--notes", a.notes.strip()], check=True, cwd=HERE)
+        subprocess.run(
+            ["gh", "release", "create", f"v{version}", *files, "--title", f"Stick Bridge {version}", "--notes", a.notes.strip()], check=True, cwd=HERE
+        )
         print("published the GitHub release")
         return
 

@@ -5,6 +5,7 @@
 For each kind (task, heap, net): arm it, wait for the bridge to go away and come back, check the
 reason it reports for the restart.
 """
+
 import sys
 import time
 
@@ -56,6 +57,8 @@ for kind, want in WANT.items():
     events = [e["text"] for e in login().get(f"{B}/api/events", timeout=10).json()["events"]] if back else []
     good = bool(back) and st["uptime"] < before + 300 and want in reason and any("Restarted by the watchdog" in e for e in events)
     ok_all &= good
-    print(f"{'PASS' if good else 'FAIL'}  {kind}: gone after {went and round(went)} s, back after {back and round(back)} s, "
-          f"reason '{reason}', reset '{st.get('sys', {}).get('reset_reason')}'")
+    print(
+        f"{'PASS' if good else 'FAIL'}  {kind}: gone after {went and round(went)} s, back after {back and round(back)} s, "
+        f"reason '{reason}', reset '{st.get('sys', {}).get('reset_reason')}'"
+    )
 sys.exit(0 if ok_all else 1)

@@ -12,6 +12,7 @@ Plus the GBL checker against good, damaged and dangerous images (and a real Sono
 
   python test_ncpflash.py [real.gbl ...]
 """
+
 import json
 import random
 import struct
@@ -36,12 +37,24 @@ RESIDUE = 0x2144DF1C
 
 # ---------------------------------------------------------------- images
 
+
 def tag(tid: int, payload: bytes) -> bytes:
     return struct.pack("<II", tid, len(payload)) + payload
 
 
-def gbl(prog=40000, *, app_type=1, meta='{"metadata_version":1,"fw_type":"zigbee_ncp","baudrate":115200}', extra=b"",
-        header_type=0, version=0x03000000, crc_ok=True, trailing=b"", seed=1, end_len=4) -> bytes:
+def gbl(
+    prog=40000,
+    *,
+    app_type=1,
+    meta='{"metadata_version":1,"fw_type":"zigbee_ncp","baudrate":115200}',
+    extra=b"",
+    header_type=0,
+    version=0x03000000,
+    crc_ok=True,
+    trailing=b"",
+    seed=1,
+    end_len=4,
+) -> bytes:
     rnd = random.Random(seed)
     t = tag(T_HEADER, struct.pack("<I", version) + struct.pack("<I", header_type))  # as commander writes it
     t += tag(T_APP, struct.pack("<III", app_type, 0x09010100, 0) + bytes(16))
@@ -80,6 +93,7 @@ def gbl_ok(data: bytes) -> bool:
 
 
 # ---------------------------------------------------------------- ASH helpers (independent of the C code)
+
 
 def crc_ash(data: bytes) -> int:
     crc = 0xFFFF
@@ -143,13 +157,41 @@ def ash_frame(control: int, data: bytes = b"") -> bytes:
 
 # ---------------------------------------------------------------- the simulated dongle
 
+
 class Dongle:
-    def __init__(self, *, app_baud=115200, ezsp=13, stack=0x7450, app_answers=True, launch_ok=True, rtsdtr=True,
-                 start_in="app", app_valid=True, new_ezsp=19, new_stack=0x9110, new_baud=None, new_answers=True,
-                 corrupt=None, corrupt_after=None, drop_ack=None, garble=None, cancel_at=None, cancel_text=True, cancel_once=False,
-                 early_reject=False, reject=False, no_start=False, gone_at_block=None, seed=0,
-                 proto="ezsp", new_proto="ezsp", spinel_ver="SL-OPENTHREAD/2.5.0; EFR32", new_spinel_ver="SL-OPENTHREAD/2.6.1; EFR32",
-                 spinel_bl_reset=True):
+    def __init__(
+        self,
+        *,
+        app_baud=115200,
+        ezsp=13,
+        stack=0x7450,
+        app_answers=True,
+        launch_ok=True,
+        rtsdtr=True,
+        start_in="app",
+        app_valid=True,
+        new_ezsp=19,
+        new_stack=0x9110,
+        new_baud=None,
+        new_answers=True,
+        corrupt=None,
+        corrupt_after=None,
+        drop_ack=None,
+        garble=None,
+        cancel_at=None,
+        cancel_text=True,
+        cancel_once=False,
+        early_reject=False,
+        reject=False,
+        no_start=False,
+        gone_at_block=None,
+        seed=0,
+        proto="ezsp",
+        new_proto="ezsp",
+        spinel_ver="SL-OPENTHREAD/2.5.0; EFR32",
+        new_spinel_ver="SL-OPENTHREAD/2.6.1; EFR32",
+        spinel_bl_reset=True,
+    ):
         self.now = 0.0
         self.host_baud = None
         self.out = []  # (t, byte) in order
@@ -323,8 +365,7 @@ class Dongle:
         self.reset_ash()
         self.sbuf, self.sesc = bytearray(), False
         if self.flashed:
-            self.ezsp, self.stack, self.app_baud, self.app_answers = (self.new["ezsp"], self.new["stack"], self.new["baud"],
-                                                                      self.new["answers"])
+            self.ezsp, self.stack, self.app_baud, self.app_answers = (self.new["ezsp"], self.new["stack"], self.new["baud"], self.new["answers"])
             self.proto, self.spinel_ver = self.new_proto, self.new_spinel_ver
 
     def send_c(self):
@@ -378,8 +419,7 @@ class Dongle:
             pkt, self.xbuf = bytes(self.xbuf[:133]), self.xbuf[133:]
             self.bl_state = "xmodem"
             self.tx_count += 1
-            if (self.corrupt and self.tx_count % self.corrupt == 0) or (
-                    self.corrupt_after is not None and self.blocks >= self.corrupt_after):
+            if (self.corrupt and self.tx_count % self.corrupt == 0) or (self.corrupt_after is not None and self.blocks >= self.corrupt_after):
                 pkt = pkt[:50] + bytes([pkt[50] ^ 0x40]) + pkt[51:]
             num, inv, payload, crc = pkt[1], pkt[2], pkt[3:131], struct.unpack(">H", pkt[131:133])[0]
             if num != 255 - inv or crc_xmodem(payload) != crc:
@@ -418,6 +458,7 @@ class Dongle:
 
 # ---------------------------------------------------------------- driving the harness
 
+
 def wsl(p: Path) -> str:
     if sys.platform != "win32":  # Linux (CI): run_all.py puts linux/wsl in front, paths stay as they are
         return p.resolve().as_posix()
@@ -426,8 +467,10 @@ def wsl(p: Path) -> str:
 
 
 def build():
-    cmd = (f"gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "
-           f"-I{wsl(MAIN)} {wsl(HERE / 'ncpflash_harness.c')} {wsl(MAIN / 'ncpflash_core.c')} -o {EXE}")
+    cmd = (
+        f"gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "
+        f"-I{wsl(MAIN)} {wsl(HERE / 'ncpflash_harness.c')} {wsl(MAIN / 'ncpflash_core.c')} -o {EXE}"
+    )
     r = subprocess.run(["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-c", cmd], capture_output=True, text=True)
     if r.returncode:
         print(r.stdout, r.stderr)
@@ -436,8 +479,9 @@ def build():
 
 def run(args, image: bytes, dongle: Dongle | None, spinel=False):
     env = ["env", "NF_EXPECT_SPINEL=1"] if spinel else []
-    p = subprocess.Popen(["wsl", "-d", "Ubuntu-24.04", "--", *env, EXE, *map(str, args), str(len(image))], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.Popen(
+        ["wsl", "-d", "Ubuntu-24.04", "--", *env, EXE, *map(str, args), str(len(image))], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
     rd, wr = p.stdout, p.stdin
     logs, prog = [], []
 
@@ -485,7 +529,7 @@ def run(args, image: bytes, dongle: Dongle | None, spinel=False):
             if off + n > len(image):
                 answer(-1)
             else:
-                answer(0, image[off:off + n])
+                answer(0, image[off : off + n])
         elif op == b"P":
             (k,) = need(1)
             step = need(k).decode()
@@ -562,10 +606,10 @@ def main():
     tr = tag_region(img)
 
     # ---- the GBL checker
-    gcheck("good image", img, extra=lambda r: None if r["tag_len"] == len(img) and r["prog"] == 40000 and "zigbee_ncp" in r["meta"]
-           else r)
-    gcheck("trailing junk is ignored, not sent", img + b"\xff" * 300 + b"junk",
-           extra=lambda r: None if r["tag_len"] == len(img) and r["trailing"] == 304 else r)
+    gcheck("good image", img, extra=lambda r: None if r["tag_len"] == len(img) and r["prog"] == 40000 and "zigbee_ncp" in r["meta"] else r)
+    gcheck(
+        "trailing junk is ignored, not sent", img + b"\xff" * 300 + b"junk", extra=lambda r: None if r["tag_len"] == len(img) and r["trailing"] == 304 else r
+    )
     gcheck("CRC-32 wrong", gbl(crc_ok=False), err_has="CRC-32")
     gcheck("one flipped bit in the firmware", img[:5000] + bytes([img[5000] ^ 1]) + img[5001:], err_has="CRC-32")
     gcheck("cut short", img[:-100], err_has="cut short")
@@ -592,10 +636,8 @@ def main():
     struct.pack_into("<I", huge, 4 + 8 + 4 + 4, 0xFFFFFFF0)  # second tag's length
     gcheck("tag length past the end (overflow)", bytes(huge), err_has="cut short")
     gcheck("GBL v2 header", gbl(version=0x02000000), err_has="v3")
-    gcheck("long metadata is cut, not overflowed", gbl(meta="x" * 3000),
-           extra=lambda r: None if r["meta_cut"] and len(r["meta"]) == 511 else r)
-    gcheck("signed + encrypted flags read", gbl(header_type=0x101, extra=tag(T_SIG, bytes(64))),
-           extra=lambda r: None if r["signed"] and r["encrypted"] else r)
+    gcheck("long metadata is cut, not overflowed", gbl(meta="x" * 3000), extra=lambda r: None if r["meta_cut"] and len(r["meta"]) == 511 else r)
+    gcheck("signed + encrypted flags read", gbl(header_type=0x101, extra=tag(T_SIG, bytes(64))), extra=lambda r: None if r["signed"] and r["encrypted"] else r)
     gcheck("no metadata", gbl(meta=""), extra=lambda r: None if r["meta"] == "" else r)
     reals = []
     for real in sys.argv[1:]:
@@ -607,49 +649,92 @@ def main():
 
     # ---- flashing
     asked = lambda r, d: None if r["entered"] == "asked the firmware" else r["entered"]
-    flash("happy path, EZSP 13 -> 19 (>255 blocks, block numbers wrap)", img, Dongle(),
-          extra=lambda r, d: None if r["before"] == [1, 13, 0x7450] and r["after"] == [1, 19, 0x9110] and
-          r["entered"] == "asked the firmware" and r["retries"] == 0 else r)
+    flash(
+        "happy path, EZSP 13 -> 19 (>255 blocks, block numbers wrap)",
+        img,
+        Dongle(),
+        extra=lambda r, d: (
+            None if r["before"] == [1, 13, 0x7450] and r["after"] == [1, 19, 0x9110] and r["entered"] == "asked the firmware" and r["retries"] == 0 else r
+        ),
+    )
     flash("old firmware already EZSP 19", img, Dongle(ezsp=19, stack=0x9110, new_ezsp=19, new_stack=0x9120), extra=asked)
-    flash("firmware at 460800, bootloader at 115200", img, Dongle(app_baud=460800), app_baud=460800, new_baud=460800,
-          extra=asked)
-    flash("dongle already in its bootloader (no firmware)", img, Dongle(start_in="bl", app_valid=False),
-          extra=lambda r, d: None if r["entered"] == "already in the bootloader" else r["entered"])
-    flash("firmware hung: RTS/DTR reset", img, Dongle(app_answers=False),
-          extra=lambda r, d: None if r["entered"] == "RTS/DTR reset" else r["entered"])
-    flash("firmware hung, no RTS/DTR circuit", img, Dongle(app_answers=False, rtsdtr=False), expect_ok=False,
-          err_has="couldn't get the stick into its bootloader",
-          extra=lambda r, d: None if d.mode == "app" and d.received == b"" else "touched the dongle")
-    flash("firmware refuses to start the bootloader, no RTS/DTR", img, Dongle(launch_ok=False, rtsdtr=False), expect_ok=False,
-          err_has="bootloader", extra=lambda r, d: None if r["app_left_running"] and d.mode == "app" else r)
-    flash("firmware refuses, RTS/DTR works", img, Dongle(launch_ok=False),
-          extra=lambda r, d: None if r["entered"] == "RTS/DTR reset" else r["entered"])
-    flash("every 7th block corrupted on the wire", img, Dongle(corrupt=7),
-          extra=lambda r, d: None if r["retries"] > 40 else r["retries"])
-    flash("every 50th ACK lost (duplicates)", img, Dongle(drop_ack=50),
-          extra=lambda r, d: None if r["retries"] >= 6 else r["retries"])
+    flash("firmware at 460800, bootloader at 115200", img, Dongle(app_baud=460800), app_baud=460800, new_baud=460800, extra=asked)
+    flash(
+        "dongle already in its bootloader (no firmware)",
+        img,
+        Dongle(start_in="bl", app_valid=False),
+        extra=lambda r, d: None if r["entered"] == "already in the bootloader" else r["entered"],
+    )
+    flash("firmware hung: RTS/DTR reset", img, Dongle(app_answers=False), extra=lambda r, d: None if r["entered"] == "RTS/DTR reset" else r["entered"])
+    flash(
+        "firmware hung, no RTS/DTR circuit",
+        img,
+        Dongle(app_answers=False, rtsdtr=False),
+        expect_ok=False,
+        err_has="couldn't get the stick into its bootloader",
+        extra=lambda r, d: None if d.mode == "app" and d.received == b"" else "touched the dongle",
+    )
+    flash(
+        "firmware refuses to start the bootloader, no RTS/DTR",
+        img,
+        Dongle(launch_ok=False, rtsdtr=False),
+        expect_ok=False,
+        err_has="bootloader",
+        extra=lambda r, d: None if r["app_left_running"] and d.mode == "app" else r,
+    )
+    flash("firmware refuses, RTS/DTR works", img, Dongle(launch_ok=False), extra=lambda r, d: None if r["entered"] == "RTS/DTR reset" else r["entered"])
+    flash("every 7th block corrupted on the wire", img, Dongle(corrupt=7), extra=lambda r, d: None if r["retries"] > 40 else r["retries"])
+    flash("every 50th ACK lost (duplicates)", img, Dongle(drop_ack=50), extra=lambda r, d: None if r["retries"] >= 6 else r["retries"])
     flash("every 30th ACK garbled", img, Dongle(garble=30))
-    flash("bootloader cancels once, no reason: retried", img, Dongle(cancel_at=100, cancel_text=False, cancel_once=True),
-          extra=lambda r, d: None if d.uploads == 2 else f"uploads {d.uploads}")
-    flash("bootloader rejects mid-way with a reason: not retried", img, Dongle(cancel_at=100), expect_ok=False,
-          err_has="rejected the image at",
-          extra=lambda r, d: None if d.uploads == 1 and r["in_bootloader"] and "error 0x22" in r["err"] else r)
-    flash("bootloader rejects at the end (signature)", img, Dongle(reject=True), expect_ok=False, err_has="error 0x0d",
-          extra=lambda r, d: None if r["in_bootloader"] and d.uploads == 1 else r)
-    flash("bootloader rejects at the first block: old firmware restarted", img, Dongle(early_reject=True), expect_ok=False,
-          err_has="wrong product",
-          extra=lambda r, d: None if r["app_left_running"] and d.mode == "app" and r["after"][1] == 13 else r)
-    flash("every block corrupted: gives up, old firmware restarted", img, Dongle(corrupt=1), expect_ok=False,
-          err_has="kept failing",
-          extra=lambda r, d: None if r["app_left_running"] and d.mode == "app" and d.uploads == 2 else r)
-    flash("line dies at 40%: gives up, left in the bootloader", img, Dongle(corrupt_after=125), expect_ok=False,
-          err_has="kept failing at 39%",
-          extra=lambda r, d: None if r["in_bootloader"] and d.mode == "bl" and d.uploads == 2 else r)
-    flash("new firmware won't start", img, Dongle(no_start=True), expect_ok=False, err_has="didn't start",
-          extra=lambda r, d: None if r["in_bootloader"] else r)
+    flash(
+        "bootloader cancels once, no reason: retried",
+        img,
+        Dongle(cancel_at=100, cancel_text=False, cancel_once=True),
+        extra=lambda r, d: None if d.uploads == 2 else f"uploads {d.uploads}",
+    )
+    flash(
+        "bootloader rejects mid-way with a reason: not retried",
+        img,
+        Dongle(cancel_at=100),
+        expect_ok=False,
+        err_has="rejected the image at",
+        extra=lambda r, d: None if d.uploads == 1 and r["in_bootloader"] and "error 0x22" in r["err"] else r,
+    )
+    flash(
+        "bootloader rejects at the end (signature)",
+        img,
+        Dongle(reject=True),
+        expect_ok=False,
+        err_has="error 0x0d",
+        extra=lambda r, d: None if r["in_bootloader"] and d.uploads == 1 else r,
+    )
+    flash(
+        "bootloader rejects at the first block: old firmware restarted",
+        img,
+        Dongle(early_reject=True),
+        expect_ok=False,
+        err_has="wrong product",
+        extra=lambda r, d: None if r["app_left_running"] and d.mode == "app" and r["after"][1] == 13 else r,
+    )
+    flash(
+        "every block corrupted: gives up, old firmware restarted",
+        img,
+        Dongle(corrupt=1),
+        expect_ok=False,
+        err_has="kept failing",
+        extra=lambda r, d: None if r["app_left_running"] and d.mode == "app" and d.uploads == 2 else r,
+    )
+    flash(
+        "line dies at 40%: gives up, left in the bootloader",
+        img,
+        Dongle(corrupt_after=125),
+        expect_ok=False,
+        err_has="kept failing at 39%",
+        extra=lambda r, d: None if r["in_bootloader"] and d.mode == "bl" and d.uploads == 2 else r,
+    )
+    flash("new firmware won't start", img, Dongle(no_start=True), expect_ok=False, err_has="didn't start", extra=lambda r, d: None if r["in_bootloader"] else r)
     flash("new firmware silent", img, Dongle(new_answers=False), expect_ok=False, err_has="doesn't answer")
-    flash("new firmware at another baud than expected", img, Dongle(new_baud=460800), expect_ok=False,
-          err_has="at 115200 baud")
+    flash("new firmware at another baud than expected", img, Dongle(new_baud=460800), expect_ok=False, err_has="at 115200 baud")
     flash("new firmware at the baud it says", img, Dongle(new_baud=460800), new_baud=460800)
     flash("USB stick pulled mid-upload", img, Dongle(gone_at_block=150), expect_ok=False, err_has="went away")
     flash("trailing junk not sent", img + b"\x00" * 1000, Dongle())
@@ -657,30 +742,64 @@ def main():
     flash(f"tiny image ({len(small)} bytes)", small, Dongle())
     exact = next(g for g in (gbl(prog=p) for p in range(39000, 39200)) if len(g) % 128 == 0)
     flash(f"image a multiple of 128 bytes ({len(exact)}, {len(exact) % 128})", exact, Dongle())
-    flash("progress reported", img, Dongle(),
-          extra=lambda r, d: None if any(p[0] == "upload" and p[1] == len(tr) == p[2] for p in r["progress"]) else r["progress"][-3:])
+    flash(
+        "progress reported",
+        img,
+        Dongle(),
+        extra=lambda r, d: None if any(p[0] == "upload" and p[1] == len(tr) == p[2] for p in r["progress"]) else r["progress"][-3:],
+    )
     for name, data in reals:
         flash(f"real file {name}", data, Dongle())
     # OpenThread RCP builds (Thread role): Spinel verification and the Spinel way into the bootloader
     # a real RCP build says Thread in its application info (app_type 2), not Zigbee
     rcp = gbl(app_type=2, meta='{"metadata_version":3,"fw_type":"openthread_rcp","baudrate":460800}')
-    sp_ok = lambda want: (lambda r, d: None if r["after_spinel"].startswith(want) else f"after_spinel={r['after_spinel']!r}")
-    flash("zigbee -> thread: verified over Spinel", rcp, Dongle(new_proto="spinel", new_baud=460800), new_baud=460800, spinel=True,
-          extra=lambda r, d: sp_ok("SL-OPENTHREAD/2.6.1")(r, d) or (None if r["entered"] == "asked the firmware" else r["entered"]))
-    flash("thread -> zigbee: Spinel bootloader reset", img, Dongle(proto="spinel", app_baud=460800, new_proto="ezsp", new_baud=115200),
-          app_baud=460800, new_baud=115200,
-          extra=lambda r, d: (None if r["entered"] == "asked the firmware (Spinel)" else r["entered"])
-          or (None if r["before_spinel"].startswith("SL-OPENTHREAD/2.5.0") else r["before_spinel"]))
-    flash("thread -> thread at another baud", rcp, Dongle(proto="spinel", app_baud=115200, new_proto="spinel", new_baud=460800),
-          app_baud=115200, new_baud=460800, spinel=True, extra=sp_ok("SL-OPENTHREAD/2.6.1"))
-    flash("rcp without bootloader reset: DTR/RTS fallback", rcp,
-          Dongle(proto="spinel", app_baud=460800, spinel_bl_reset=False, new_proto="spinel", new_baud=460800),
-          app_baud=460800, new_baud=460800, spinel=True,
-          extra=lambda r, d: None if r["entered"] == "RTS/DTR reset" else r["entered"])
-    flash("expects thread but the firmware is a coordinator", rcp, Dongle(new_proto="ezsp"), spinel=True, expect_ok=False,
-          err_has="OpenThread RCP")
-    flash("damaged image never reaches the dongle", gbl(crc_ok=False), Dongle(), expect_ok=False, err_has="CRC-32",
-          extra=lambda r, d: None if d.uploads == 0 and d.mode == "app" else "dongle touched")
+    sp_ok = lambda want: lambda r, d: None if r["after_spinel"].startswith(want) else f"after_spinel={r['after_spinel']!r}"
+    flash(
+        "zigbee -> thread: verified over Spinel",
+        rcp,
+        Dongle(new_proto="spinel", new_baud=460800),
+        new_baud=460800,
+        spinel=True,
+        extra=lambda r, d: sp_ok("SL-OPENTHREAD/2.6.1")(r, d) or (None if r["entered"] == "asked the firmware" else r["entered"]),
+    )
+    flash(
+        "thread -> zigbee: Spinel bootloader reset",
+        img,
+        Dongle(proto="spinel", app_baud=460800, new_proto="ezsp", new_baud=115200),
+        app_baud=460800,
+        new_baud=115200,
+        extra=lambda r, d: (
+            (None if r["entered"] == "asked the firmware (Spinel)" else r["entered"])
+            or (None if r["before_spinel"].startswith("SL-OPENTHREAD/2.5.0") else r["before_spinel"])
+        ),
+    )
+    flash(
+        "thread -> thread at another baud",
+        rcp,
+        Dongle(proto="spinel", app_baud=115200, new_proto="spinel", new_baud=460800),
+        app_baud=115200,
+        new_baud=460800,
+        spinel=True,
+        extra=sp_ok("SL-OPENTHREAD/2.6.1"),
+    )
+    flash(
+        "rcp without bootloader reset: DTR/RTS fallback",
+        rcp,
+        Dongle(proto="spinel", app_baud=460800, spinel_bl_reset=False, new_proto="spinel", new_baud=460800),
+        app_baud=460800,
+        new_baud=460800,
+        spinel=True,
+        extra=lambda r, d: None if r["entered"] == "RTS/DTR reset" else r["entered"],
+    )
+    flash("expects thread but the firmware is a coordinator", rcp, Dongle(new_proto="ezsp"), spinel=True, expect_ok=False, err_has="OpenThread RCP")
+    flash(
+        "damaged image never reaches the dongle",
+        gbl(crc_ok=False),
+        Dongle(),
+        expect_ok=False,
+        err_has="CRC-32",
+        extra=lambda r, d: None if d.uploads == 0 and d.mode == "app" else "dongle touched",
+    )
 
     print(f"\n{len(FAILS)} failed" if FAILS else "\nall passed")
     sys.exit(1 if FAILS else 0)

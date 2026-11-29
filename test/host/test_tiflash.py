@@ -17,6 +17,7 @@ a real Koenkk Z-Stack coordinator .hex parsed by ihex_core and flashed into the 
 
   uv run --python 3.12.15 --no-project test_tiflash.py
 """
+
 import io
 import json
 import random
@@ -37,13 +38,33 @@ K352, K704 = 0x58000, 0xB0000
 SECTOR = 8192
 CCFG_LEN = 88
 ACK, NACK = 0xCC, 0x33
-REAL_URL = ("https://github.com/Koenkk/Z-Stack-firmware/releases/download/Z-Stack_3.x.0_coordinator_20250321/"
-            "CC1352P2_CC2652P_launchpad_coordinator_20250321.zip")
+REAL_URL = "https://github.com/Koenkk/Z-Stack-firmware/releases/download/Z-Stack_3.x.0_coordinator_20250321/CC1352P2_CC2652P_launchpad_coordinator_20250321.zip"
 
 # The CCFG of Koenkk's CC1352P2_CC2652P_launchpad_coordinator_20250321.hex, word by word (offset 0x00..0x54).
-REAL_CCFG = [0x01800000, 0xFFC00010, 0x0058FFFD, 0xFDB9C1FF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
-             0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xC5FE0FC5, 0xFFFFFFFF, 0xFFFFFF00, 0xFFC5C500,
-             0xFF000000, 0x00000000, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF]
+REAL_CCFG = [
+    0x01800000,
+    0xFFC00010,
+    0x0058FFFD,
+    0xFDB9C1FF,
+    0xFFFFFFFF,
+    0xFFFFFFFF,
+    0xFFFFFFFF,
+    0xFFFFFFFF,
+    0xFFFFFFFF,
+    0xFFFFFFFF,
+    0xFFFFFFFF,
+    0xFFFFFFFF,
+    0xC5FE0FC5,
+    0xFFFFFFFF,
+    0xFFFFFF00,
+    0xFFC5C500,
+    0xFF000000,
+    0x00000000,
+    0xFFFFFFFF,
+    0xFFFFFFFF,
+    0xFFFFFFFF,
+    0xFFFFFFFF,
+]
 
 
 def bl_config(pin=15, level=0, boot=0xC5, backdoor=0xC5):
@@ -52,20 +73,20 @@ def bl_config(pin=15, level=0, boot=0xC5, backdoor=0xC5):
 
 # ---------------------------------------------------------------- images
 
-def make_image(size=K352, *, bl=None, erase_conf=0xFFFFFFFF, prot=None, image_valid=0, seed=1, sp=0x20013000,
-               rv=0x00002001, blank_ccfg=False) -> bytes:
+
+def make_image(size=K352, *, bl=None, erase_conf=0xFFFFFFFF, prot=None, image_valid=0, seed=1, sp=0x20013000, rv=0x00002001, blank_ccfg=False) -> bytes:
     """A flat image: code with all-0xFF holes of awkward sizes, then the CCFG in the last 88 bytes."""
     rnd = random.Random(seed)
     img = bytearray(b"\xff" * size)
 
     def fill(a, n):
-        img[a:a + n] = bytes(rnd.getrandbits(8) for _ in range(n))
+        img[a : a + n] = bytes(rnd.getrandbits(8) for _ in range(n))
 
-    fill(0, 0x9000)                 # code
+    fill(0, 0x9000)  # code
     fill(0x9000 + 3 * 248 + 4, 1000)  # after a hole of exactly 3 chunks + 4 bytes
-    img[0xC000 + 100] = 0x12        # one byte in an otherwise blank chunk
-    fill(0x10000, 0x6123)           # odd-sized run
-    fill(0x20000 - 8, 16)           # straddles a sector boundary
+    img[0xC000 + 100] = 0x12  # one byte in an otherwise blank chunk
+    fill(0x10000, 0x6123)  # odd-sized run
+    fill(0x20000 - 8, 16)  # straddles a sector boundary
     fill(0x30004, 4)
     struct.pack_into("<II", img, 0, sp, rv)
     if not blank_ccfg:
@@ -81,19 +102,39 @@ def make_image(size=K352, *, bl=None, erase_conf=0xFFFFFFFF, prot=None, image_va
 
 # ---------------------------------------------------------------- the simulated chip
 
+
 class Chip:
-    def __init__(self, *, flash_size=K352, board="sonoff", board_invert=False, wired_pin=15, wired_level=0,
-                 flash=None, start="app", never_sync=False, max_baud=None, nack_every=None, corrupt_every=None,
-                 drop_every=None, lose_ack_every=None, stuck=None, crc_lie_once=False, mem_read_ok=True,
-                 gone_at_chunk=None, wafer=0xBB41, pg=3, seed=0):
+    def __init__(
+        self,
+        *,
+        flash_size=K352,
+        board="sonoff",
+        board_invert=False,
+        wired_pin=15,
+        wired_level=0,
+        flash=None,
+        start="app",
+        never_sync=False,
+        max_baud=None,
+        nack_every=None,
+        corrupt_every=None,
+        drop_every=None,
+        lose_ack_every=None,
+        stuck=None,
+        crc_lie_once=False,
+        mem_read_ok=True,
+        gone_at_chunk=None,
+        wafer=0xBB41,
+        pg=3,
+        seed=0,
+    ):
         self.now = 0.0
         self.host_baud = None
-        self.out = []      # (t, byte, baud)
-        self.events = []   # (t, seq, fn)
+        self.out = []  # (t, byte, baud)
+        self.events = []  # (t, seq, fn)
         self.evseq = 0
         self.size = flash_size
-        self.flash = bytearray(flash if flash is not None else make_image(flash_size, seed=99,
-                                                                        bl=bl_config(wired_pin, wired_level)))
+        self.flash = bytearray(flash if flash is not None else make_image(flash_size, seed=99, bl=bl_config(wired_pin, wired_level)))
         self.board, self.board_invert = board, board_invert
         self.wired_pin, self.wired_level = wired_pin, wired_level
         self.lines = (False, False)
@@ -115,7 +156,7 @@ class Chip:
         self.sd_seen = 0
         self.cmds = []
         self.erase_order = []  # sectors, in the order SECTOR_ERASE asked for them
-        self.entries = 0      # times the ROM started the bootloader
+        self.entries = 0  # times the ROM started the bootloader
         self.boots_app = 0
         self.lied = False
         self.latch()
@@ -246,7 +287,7 @@ class Chip:
                 data = data[:10] + bytes([data[10] ^ 0x08]) + data[11:]
             if self.drop_every and n % self.drop_every == 0:
                 i = next(k for k in range(3, len(data)) if data[k])  # drop a non-zero byte
-                data = data[:i] + data[i + 1:]
+                data = data[:i] + data[i + 1 :]
             if self.nack_every and n % self.nack_every == 0:
                 flags["nack"] = True
             if self.lose_ack_every and n % self.lose_ack_every == 0:
@@ -330,7 +371,7 @@ class Chip:
             self.status = 0x40
         elif cmd == 0x27:
             size = struct.unpack(">I", pl[4:8])[0]
-            crc = zlib.crc32(bytes(self.flash[a:a + size]))
+            crc = zlib.crc32(bytes(self.flash[a : a + size]))
             if self.crc_lie_once and not self.lied:
                 crc ^= 0x10
                 self.lied = True
@@ -345,7 +386,7 @@ class Chip:
     def erase_sector(self, s):
         self.erase_order.append(s)
         if self.prot[s // 32] & (1 << (s % 32)):
-            self.flash[s * SECTOR:(s + 1) * SECTOR] = b"\xff" * SECTOR
+            self.flash[s * SECTOR : (s + 1) * SECTOR] = b"\xff" * SECTOR
 
     def mem32(self, a):
         if a == 0x50001318:  # ICEPICK_DEVICE_ID: PG_REV | WAFER_ID | manufacturer
@@ -359,6 +400,7 @@ class Chip:
 
 # ---------------------------------------------------------------- driving the harness
 
+
 def wsl(p: Path) -> str:
     if sys.platform != "win32":  # Linux (CI): run_all.py puts linux/wsl in front, paths stay as they are
         return p.resolve().as_posix()
@@ -367,9 +409,11 @@ def wsl(p: Path) -> str:
 
 
 def build():
-    cmd = (f"gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "
-           f"-I{wsl(MAIN)} {wsl(HERE / 'tiflash_harness.c')} {wsl(MAIN / 'tiflash_core.c')} {wsl(MAIN / 'ihex_core.c')} "
-           f"-o {EXE}")
+    cmd = (
+        f"gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "
+        f"-I{wsl(MAIN)} {wsl(HERE / 'tiflash_harness.c')} {wsl(MAIN / 'tiflash_core.c')} {wsl(MAIN / 'ihex_core.c')} "
+        f"-o {EXE}"
+    )
     r = subprocess.run(["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-c", cmd], capture_output=True, text=True)
     if r.returncode:
         print(r.stdout, r.stderr)
@@ -377,8 +421,9 @@ def build():
 
 
 def run(args, image: bytes, chip: Chip | None, on_data=None):
-    p = subprocess.Popen(["wsl", "-d", "Ubuntu-24.04", "--", EXE, *map(str, args), str(len(image))], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.Popen(
+        ["wsl", "-d", "Ubuntu-24.04", "--", EXE, *map(str, args), str(len(image))], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
     rd, wr = p.stdout, p.stdin
     logs, prog = [], []
 
@@ -426,7 +471,7 @@ def run(args, image: bytes, chip: Chip | None, on_data=None):
             if off + n > len(image):
                 answer(-1)
             else:
-                answer(0, image[off:off + n])
+                answer(0, image[off : off + n])
         elif op == b"D":
             addr, n = struct.unpack("<II", need(8))
             answer(on_data(addr, need(n)) if on_data else 0)
@@ -466,8 +511,25 @@ ENTRY = {"none": 0, "sonoff": 1, "default": 2}
 DESTRUCTIVE = {0x2C, 0x26, 0x21, 0x24}
 
 
-def flash(name, image, chip, *, entry="sonoff", invert=False, active_high=False, skip_size=False, allow_pin=False,
-          sector=False, no_reset=False, baud=0, fallback=0, chip_flash=0, expect_ok=True, err_has=None, extra=None):
+def flash(
+    name,
+    image,
+    chip,
+    *,
+    entry="sonoff",
+    invert=False,
+    active_high=False,
+    skip_size=False,
+    allow_pin=False,
+    sector=False,
+    no_reset=False,
+    baud=0,
+    fallback=0,
+    chip_flash=0,
+    expect_ok=True,
+    err_has=None,
+    extra=None,
+):
     flags = invert * 1 | active_high * 2 | skip_size * 4 | allow_pin * 8 | sector * 16 | no_reset * 32
     before = bytes(chip.flash)
     res = run(["flash", ENTRY[entry], flags, baud, fallback, chip_flash], image, chip)
@@ -512,14 +574,14 @@ def no_erase(res, chip):
 
 # ---------------------------------------------------------------- Intel HEX
 
-def to_hex(mem: dict[int, bytes], *, rec=16, mode="linear", crlf=False, lower=False, start=True, eof=True,
-           reverse=False) -> str:
+
+def to_hex(mem: dict[int, bytes], *, rec=16, mode="linear", crlf=False, lower=False, start=True, eof=True, reverse=False) -> str:
     """mem: {address: bytes}. mode: linear (04) or segment (02)."""
     nl = "\r\n" if crlf else "\n"
     recs = []
     for base, data in sorted(mem.items()):
         for i in range(0, len(data), rec):
-            a, chunk = base + i, data[i:i + rec]
+            a, chunk = base + i, data[i : i + rec]
             # don't let a record cross a 64 KB boundary
             if (a & 0xFFFF) + len(chunk) > 0x10000:
                 k = 0x10000 - (a & 0xFFFF)
@@ -565,7 +627,7 @@ def parse_hex_py(text: str) -> dict[int, int]:
             continue
         b = bytes.fromhex(ln[1:])
         assert sum(b) & 0xFF == 0
-        n, off, t, d = b[0], (b[1] << 8) | b[2], b[3], b[4:4 + b[0]]
+        n, off, t, d = b[0], (b[1] << 8) | b[2], b[3], b[4 : 4 + b[0]]
         if t == 0:
             for i in range(n):
                 mem[base + off + i] = d[i]
@@ -598,7 +660,7 @@ def ihex_run(text, maxchunk=0, seed=0, refuse_at=None):
 
 def hcheck(name, text, *, err_has=None, want=None, maxchunks=(0, 1, 7, 64, 1000), extra=None):
     for mc in maxchunks:
-        for seed in ((0,) if mc in (0, 1) else (1, 2)):
+        for seed in (0,) if mc in (0, 1) else (1, 2):
             res = ihex_run(text, mc, seed)
             if err_has is None:
                 ref = want if want is not None else parse_hex_py(text)
@@ -628,8 +690,11 @@ def hex_line(t, off, d, bad=False):
 
 def ihex_tests():
     rnd = random.Random(5)
-    mem = {0x0: bytes(rnd.getrandbits(8) for _ in range(5000)), 0x1FFF8: bytes(rnd.getrandbits(8) for _ in range(40)),
-           0x57FA8: bytes(rnd.getrandbits(8) for _ in range(88))}
+    mem = {
+        0x0: bytes(rnd.getrandbits(8) for _ in range(5000)),
+        0x1FFF8: bytes(rnd.getrandbits(8) for _ in range(40)),
+        0x57FA8: bytes(rnd.getrandbits(8) for _ in range(88)),
+    }
     lin = to_hex(mem)
     hcheck("linear addressing (04), LF", lin)
     hcheck("segment addressing (02), CRLF", to_hex(mem, mode="segment", crlf=True))
@@ -646,7 +711,7 @@ def ihex_tests():
     hcheck("bad checksum (line number reported)", "\n".join(bad) + "\n", err_has="line 6: checksum mismatch")
     hcheck("bad checksum, CRLF line counting", "\r\n".join(bad) + "\r\n", err_has="line 6: checksum")
     hcheck("no EOF record", "\n".join(lines[:-1]) + "\n", err_has="without an end-of-file")
-    hcheck("cut mid-record", lin[:lin.index(":", len(lin) // 2) + 9], err_has="cut short (4 bytes")
+    hcheck("cut mid-record", lin[: lin.index(":", len(lin) // 2) + 9], err_has="cut short (4 bytes")
     hcheck("data after EOF", lin + hex_line(0, 0, b"\x01"), err_has="after the end-of-file")
     hcheck("garbage after EOF", lin + "junk\n", err_has="after the end-of-file")
     hcheck("not hex at all", "hello world\n", err_has="line 1: unexpected 'h'")
@@ -659,22 +724,33 @@ def ihex_tests():
     hcheck("bad 04 length", hex_line(4, 0, b"\x00") + "\n", err_has="extended linear")
     hcheck("bad 02 length", hex_line(2, 0, b"\x00\x00\x00") + "\n", err_has="extended segment")
     hcheck("bad 05 length", hex_line(5, 0, b"\x00") + "\n", err_has="start address")
-    hcheck("overlapping records", hex_line(0, 0x100, bytes(16)) + "\n" + hex_line(0, 0x108, bytes(16)) + "\n:00000001FF\n",
-           err_has="line 2: data at 0x00000108 overlaps")
-    hcheck("same record twice", hex_line(0, 0x100, b"\x01" * 4) + "\n" + hex_line(0, 0x100, b"\x01" * 4) + "\n:00000001FF\n",
-           err_has="overlaps")
-    hcheck("overlap across segment/linear aliases",
-           hex_line(2, 0, b"\x10\x00") + "\n" + hex_line(0, 0x0000, bytes(8)) + "\n" + hex_line(4, 0, b"\x00\x01") + "\n" +
-           hex_line(0, 0x0004, bytes(8)) + "\n:00000001FF\n", err_has="overlaps")
+    hcheck(
+        "overlapping records",
+        hex_line(0, 0x100, bytes(16)) + "\n" + hex_line(0, 0x108, bytes(16)) + "\n:00000001FF\n",
+        err_has="line 2: data at 0x00000108 overlaps",
+    )
+    hcheck("same record twice", hex_line(0, 0x100, b"\x01" * 4) + "\n" + hex_line(0, 0x100, b"\x01" * 4) + "\n:00000001FF\n", err_has="overlaps")
+    hcheck(
+        "overlap across segment/linear aliases",
+        hex_line(2, 0, b"\x10\x00")
+        + "\n"
+        + hex_line(0, 0x0000, bytes(8))
+        + "\n"
+        + hex_line(4, 0, b"\x00\x01")
+        + "\n"
+        + hex_line(0, 0x0004, bytes(8))
+        + "\n:00000001FF\n",
+        err_has="overlaps",
+    )
     hcheck("record crossing a 64 KB boundary", hex_line(0, 0xFFF8, bytes(16)) + "\n:00000001FF\n", err_has="64 KB")
     # Ends exactly at 4 GB: hi would wrap to 0 and a 32-bit caller's addr + n check with it (heap write before the buffer)
-    hcheck("record ending exactly at 4 GB refused",
-           hex_line(4, 0, b"\xFF\xFF") + "\n" + hex_line(0, 0xFF01, bytes(0xFF)) + "\n:00000001FF\n", err_has="past 4 GB")
-    hcheck("record ending just below 4 GB is fine",
-           hex_line(4, 0, b"\xFF\xFF") + "\n" + hex_line(0, 0xFF00, bytes(0xFF)) + "\n:00000001FF\n")
-    frag = "".join(hex_line(0, i * 32, b"\xAA") + "\n" for i in range(33)) + ":00000001FF\n"
+    hcheck(
+        "record ending exactly at 4 GB refused", hex_line(4, 0, b"\xff\xff") + "\n" + hex_line(0, 0xFF01, bytes(0xFF)) + "\n:00000001FF\n", err_has="past 4 GB"
+    )
+    hcheck("record ending just below 4 GB is fine", hex_line(4, 0, b"\xff\xff") + "\n" + hex_line(0, 0xFF00, bytes(0xFF)) + "\n:00000001FF\n")
+    frag = "".join(hex_line(0, i * 32, b"\xaa") + "\n" for i in range(33)) + ":00000001FF\n"
     hcheck("more than 32 separate ranges refused", frag, err_has="too fragmented")
-    adj = "".join(hex_line(0, i * 4, b"\xAA" * 4) + "\n" for i in range(64)[::-1]) + ":00000001FF\n"
+    adj = "".join(hex_line(0, i * 4, b"\xaa" * 4) + "\n" for i in range(64)[::-1]) + ":00000001FF\n"
     hcheck("descending adjacent records merge (no fragmentation)", adj)
     res = ihex_run(lin, 13, 4, refuse_at=0x1FFF8)
     check("ihex: the caller can stop the parse", "rejected by the caller at 0x0001fff8" in res["err"], res["err"])
@@ -684,6 +760,7 @@ def ihex_tests():
 
 
 # ---------------------------------------------------------------- the real thing
+
 
 def fetch_real():
     cache = Path(tempfile.gettempdir()) / "tiflash_test" / Path(REAL_URL).name
@@ -711,18 +788,28 @@ def real_tests():
     for a, v in res["mem"].items():
         flat[a] = v
     ref = parse_hex_py(text)
-    check(f"real: {name} parsed by ihex_core ({res['records']} records, {res['total']} bytes, end 0x{res['end']:x})",
-          res["err"] == "" and res["mem"] == ref and res["end"] == K352, res["err"])
+    check(
+        f"real: {name} parsed by ihex_core ({res['records']} records, {res['total']} bytes, end 0x{res['end']:x})",
+        res["err"] == "" and res["mem"] == ref and res["end"] == K352,
+        res["err"],
+    )
     image = bytes(flat)
     c = run(["check", 0], image, None)
-    check("real: image check passes (bsl-config 0x00057FD8:0xC50FFEC5 per Koenkk's index.json)",
-          c["check"] == "" and c["bl_config"] == 0xC5FE0FC5 and image[0x57FD8:0x57FDC] == bytes.fromhex("C50FFEC5")
-          and c["bl_pin"] == 15 and c["bl_level"] == 0, c)
-    flash("real Z-Stack coordinator onto a SONOFF-style board (backdoor DIO15)", image, Chip(),
-          extra=lambda r, d: None if r["skipped"] > 600 else f"skipped {r['skipped']}")
+    check(
+        "real: image check passes (bsl-config 0x00057FD8:0xC50FFEC5 per Koenkk's index.json)",
+        c["check"] == "" and c["bl_config"] == 0xC5FE0FC5 and image[0x57FD8:0x57FDC] == bytes.fromhex("C50FFEC5") and c["bl_pin"] == 15 and c["bl_level"] == 0,
+        c,
+    )
+    flash(
+        "real Z-Stack coordinator onto a SONOFF-style board (backdoor DIO15)",
+        image,
+        Chip(),
+        extra=lambda r, d: None if r["skipped"] > 600 else f"skipped {r['skipped']}",
+    )
 
 
 # ---------------------------------------------------------------- main
+
 
 def main():
     build()
@@ -749,114 +836,248 @@ def main():
     ]:
         r = run(["check", cf], im, None)
         check(f"check: {nm} refused", want.lower() in r["check"].lower(), r["check"])
-    check("check: protect bits beyond the chip's sectors ignored",
-          run(["check", 0], make_image(prot=[0xFFFFFFFF, 0x00000FFF, 0, 0]), None)["check"] == "")
+    check("check: protect bits beyond the chip's sectors ignored", run(["check", 0], make_image(prot=[0xFFFFFFFF, 0x00000FFF, 0, 0]), None)["check"] == "")
 
     # ---- flashing
-    good = lambda r, d: None if (r["written"] + r["skipped"] == n_chunks and r["skipped"] == r["ff"] and r["retries"] == 0
-                                 and r["passes"] == 1 and r["erase_how"] == "bank erase" and d.entries == 1
-                                 and r["device_flash"] == K352 and r["wafer"] == 0xBB41) else \
-        {k: r[k] for k in ("written", "skipped", "ff", "retries", "passes", "erase_how", "device_flash", "wafer")}
+    good = lambda r, d: (
+        None
+        if (
+            r["written"] + r["skipped"] == n_chunks
+            and r["skipped"] == r["ff"]
+            and r["retries"] == 0
+            and r["passes"] == 1
+            and r["erase_how"] == "bank erase"
+            and d.entries == 1
+            and r["device_flash"] == K352
+            and r["wafer"] == 0xBB41
+        )
+        else {k: r[k] for k in ("written", "skipped", "ff", "retries", "passes", "erase_how", "device_flash", "wafer")}
+    )
     flash("SONOFF pattern on a SONOFF board", img, Chip(), extra=good)
     flash("default DTR/RTS on a direct-wired board", img, Chip(board="direct"), entry="default", extra=good)
-    flash("default, inverted lines, on a board with RTS->BSL", img, Chip(board="direct", board_invert=True),
-          entry="default", invert=True)
-    flash("default, active high, on an active-high backdoor", make_image(bl=bl_config(level=1)),
-          Chip(board="direct", wired_level=1, flash=make_image(seed=98, bl=bl_config(level=1))), entry="default",
-          active_high=True)
+    flash("default, inverted lines, on a board with RTS->BSL", img, Chip(board="direct", board_invert=True), entry="default", invert=True)
+    flash(
+        "default, active high, on an active-high backdoor",
+        make_image(bl=bl_config(level=1)),
+        Chip(board="direct", wired_level=1, flash=make_image(seed=98, bl=bl_config(level=1))),
+        entry="default",
+        active_high=True,
+    )
     flash("none: already in the bootloader (button)", img, Chip(board=None, start="bsl"), entry="none")
-    flash("blank chip enters the bootloader on its own", img, Chip(board=None, start="bsl",
-                                                                   flash=b"\xff" * K352), entry="none")
-    flash("P7: 704 KB image on a 704 KB chip", make_image(K704), Chip(flash_size=K704), extra=lambda r, d: None if
-          r["device_flash"] == K704 else r["device_flash"])
-    flash("all-0xFF chunks skipped, flash still exact", img, Chip(flash=make_image(seed=50)),
-          extra=lambda r, d: None if r["skipped"] == r["ff"] > 1000 and r["downloads"] >= 6 and
-          r["bytes"] == (r["written"] - 1) * 248 + K352 % 248  # the last, short chunk holds the CCFG
-          else (r["skipped"], r["ff"], r["downloads"], r["bytes"]))
-    flash("sector erase on request", img, Chip(), sector=True,
-          extra=lambda r, d: None if r["erase_how"] == "sector erase" and d.cmds.count(0x26) == 44 else r["erase_how"])
+    flash("blank chip enters the bootloader on its own", img, Chip(board=None, start="bsl", flash=b"\xff" * K352), entry="none")
+    flash(
+        "P7: 704 KB image on a 704 KB chip",
+        make_image(K704),
+        Chip(flash_size=K704),
+        extra=lambda r, d: None if r["device_flash"] == K704 else r["device_flash"],
+    )
+    flash(
+        "all-0xFF chunks skipped, flash still exact",
+        img,
+        Chip(flash=make_image(seed=50)),
+        extra=lambda r, d: (
+            None
+            if r["skipped"] == r["ff"] > 1000
+            and r["downloads"] >= 6
+            and r["bytes"] == (r["written"] - 1) * 248 + K352 % 248  # the last, short chunk holds the CCFG
+            else (r["skipped"], r["ff"], r["downloads"], r["bytes"])
+        ),
+    )
+    flash(
+        "sector erase on request",
+        img,
+        Chip(),
+        sector=True,
+        extra=lambda r, d: None if r["erase_how"] == "sector erase" and d.cmds.count(0x26) == 44 else r["erase_how"],
+    )
     # the CCFG sector first: cut off after any erase, the chip boots a blank CCFG (stays in the ROM bootloader)
-    flash("sector erase starts with the CCFG sector", img, Chip(), sector=True,
-          extra=lambda r, d: None if d.erase_order[:1] == [K352 // SECTOR - 1] and sorted(d.erase_order) == list(range(K352 // SECTOR))
-          else d.erase_order[:3])
-    flash("chip's CCFG disables bank erase: sector erase instead", img,
-          Chip(flash=make_image(seed=97, erase_conf=0xFFFFFFFE)),
-          extra=lambda r, d: None if r["erase_how"] == "sector erase" and 0x2C not in d.cmds else r["erase_how"])
-    flash("left in the bootloader on request", img, Chip(), no_reset=True,
-          extra=lambda r, d: None if not r["reset"] and d.mode == "bsl" else d.mode)
-    flash("re-run while still synced from before (0x55s taken as a packet, padded, NACKed, PING)", img,
-          Chip(start="synced", board=None), entry="none", extra=lambda r, d: None if d.entries == 0 else d.entries)
+    flash(
+        "sector erase starts with the CCFG sector",
+        img,
+        Chip(),
+        sector=True,
+        extra=lambda r, d: None if d.erase_order[:1] == [K352 // SECTOR - 1] and sorted(d.erase_order) == list(range(K352 // SECTOR)) else d.erase_order[:3],
+    )
+    flash(
+        "chip's CCFG disables bank erase: sector erase instead",
+        img,
+        Chip(flash=make_image(seed=97, erase_conf=0xFFFFFFFE)),
+        extra=lambda r, d: None if r["erase_how"] == "sector erase" and 0x2C not in d.cmds else r["erase_how"],
+    )
+    flash("left in the bootloader on request", img, Chip(), no_reset=True, extra=lambda r, d: None if not r["reset"] and d.mode == "bsl" else d.mode)
+    flash(
+        "re-run while still synced from before (0x55s taken as a packet, padded, NACKed, PING)",
+        img,
+        Chip(start="synced", board=None),
+        entry="none",
+        extra=lambda r, d: None if d.entries == 0 else d.entries,
+    )
 
     # wrong entry patterns
-    flash("SONOFF pattern on a direct-wired board: no bootloader", img, Chip(board="direct"), entry="sonoff",
-          expect_ok=False, err_has="No answer from the stick's bootloader", extra=no_erase)
-    flash("default pattern on a SONOFF board: no bootloader", img, Chip(), entry="default", expect_ok=False,
-          err_has="No answer", extra=lambda r, d: no_erase(r, d) or (None if d.entries == 0 else "entered"))
-    flash("default, wrong invert: no bootloader", img, Chip(board="direct"), entry="default", invert=True,
-          expect_ok=False, err_has="No answer", extra=no_erase)
-    flash("default, active high on an active-low backdoor: no bootloader", img, Chip(board="direct"), entry="default",
-          active_high=True, expect_ok=False, err_has="No answer", extra=no_erase)
-    flash("none, but the dongle is running its firmware", img, Chip(), entry="none", expect_ok=False,
-          err_has="BOOT button", extra=no_erase)
-    flash("backdoor pin not wired to the circuit (image for another board on the chip)", img,
-          Chip(flash=make_image(seed=96, bl=bl_config(pin=13))), expect_ok=False, err_has="No answer", extra=no_erase)
+    flash(
+        "SONOFF pattern on a direct-wired board: no bootloader",
+        img,
+        Chip(board="direct"),
+        entry="sonoff",
+        expect_ok=False,
+        err_has="No answer from the stick's bootloader",
+        extra=no_erase,
+    )
+    flash(
+        "default pattern on a SONOFF board: no bootloader",
+        img,
+        Chip(),
+        entry="default",
+        expect_ok=False,
+        err_has="No answer",
+        extra=lambda r, d: no_erase(r, d) or (None if d.entries == 0 else "entered"),
+    )
+    flash("default, wrong invert: no bootloader", img, Chip(board="direct"), entry="default", invert=True, expect_ok=False, err_has="No answer", extra=no_erase)
+    flash(
+        "default, active high on an active-low backdoor: no bootloader",
+        img,
+        Chip(board="direct"),
+        entry="default",
+        active_high=True,
+        expect_ok=False,
+        err_has="No answer",
+        extra=no_erase,
+    )
+    flash("none, but the dongle is running its firmware", img, Chip(), entry="none", expect_ok=False, err_has="BOOT button", extra=no_erase)
+    flash(
+        "backdoor pin not wired to the circuit (image for another board on the chip)",
+        img,
+        Chip(flash=make_image(seed=96, bl=bl_config(pin=13))),
+        expect_ok=False,
+        err_has="No answer",
+        extra=no_erase,
+    )
 
     # images refused before the dongle is touched
-    flash("image with the backdoor disabled: refused before anything", make_image(bl=bl_config(backdoor=0)), Chip(),
-          expect_ok=False, err_has="backdoor", extra=untouched)
-    flash("image with bank erase disabled: refused before anything", make_image(erase_conf=0xFFFFFFFE), Chip(),
-          expect_ok=False, err_has="bank erase", extra=untouched)
-    flash("wrong-size image: refused before anything", img[:0x50000], Chip(), expect_ok=False, err_has="whole flash",
-          extra=untouched)
+    flash(
+        "image with the backdoor disabled: refused before anything",
+        make_image(bl=bl_config(backdoor=0)),
+        Chip(),
+        expect_ok=False,
+        err_has="backdoor",
+        extra=untouched,
+    )
+    flash(
+        "image with bank erase disabled: refused before anything",
+        make_image(erase_conf=0xFFFFFFFE),
+        Chip(),
+        expect_ok=False,
+        err_has="bank erase",
+        extra=untouched,
+    )
+    flash("wrong-size image: refused before anything", img[:0x50000], Chip(), expect_ok=False, err_has="whole flash", extra=untouched)
     # refused after asking the chip, before erasing
-    flash("704 KB image on a 352 KB chip: refused before erasing", make_image(K704), Chip(), expect_ok=False,
-          err_has="352 KB of flash but the image is for 704 KB", extra=no_erase)
-    flash("352 KB image on a 704 KB chip: refused before erasing", img, Chip(flash_size=K704), expect_ok=False,
-          err_has="704 KB of flash", extra=no_erase)
-    flash("image for another board's backdoor pin: refused", make_image(bl=bl_config(pin=13)), Chip(), expect_ok=False,
-          err_has="DIO13 active low but this stick's is DIO15", extra=no_erase)
+    flash(
+        "704 KB image on a 352 KB chip: refused before erasing",
+        make_image(K704),
+        Chip(),
+        expect_ok=False,
+        err_has="352 KB of flash but the image is for 704 KB",
+        extra=no_erase,
+    )
+    flash("352 KB image on a 704 KB chip: refused before erasing", img, Chip(flash_size=K704), expect_ok=False, err_has="704 KB of flash", extra=no_erase)
+    flash(
+        "image for another board's backdoor pin: refused",
+        make_image(bl=bl_config(pin=13)),
+        Chip(),
+        expect_ok=False,
+        err_has="DIO13 active low but this stick's is DIO15",
+        extra=no_erase,
+    )
     flash("... unless allowed", make_image(bl=bl_config(pin=13)), Chip(), allow_pin=True)
-    flash("chip without MEMORY_READ: refused (size unknown)", img, Chip(mem_read_ok=False), expect_ok=False,
-          err_has="flash size", extra=no_erase)
+    flash("chip without MEMORY_READ: refused (size unknown)", img, Chip(mem_read_ok=False), expect_ok=False, err_has="flash size", extra=no_erase)
     flash("... unless the size check is skipped", img, Chip(mem_read_ok=False), skip_size=True)
     flash("CC26x0 chip refused", img, Chip(wafer=0xB99A), expect_ok=False, err_has="CC26x0", extra=no_erase)
 
     # sync / baud
-    flash("chip never syncs", img, Chip(never_sync=True), expect_ok=False, err_has="No answer",
-          extra=lambda r, d: no_erase(r, d) or (None if d.entries == 2 else f"entries {d.entries}"))
-    flash("can't autobaud at 460800: falls back to 115200 after a fresh entry", img, Chip(max_baud=200000),
-          extra=lambda r, d: None if r["baud"] == 115200 and d.entries == 2 else (r["baud"], d.entries))
-    flash("asked for 115200 straight away", img, Chip(max_baud=200000), baud=115200,
-          extra=lambda r, d: None if r["baud"] == 115200 and d.entries == 1 else r["baud"])
-    flash("no fallback when told so", img, Chip(max_baud=200000), baud=460800, fallback=460800, expect_ok=False,
-          err_has="No answer")
+    flash(
+        "chip never syncs",
+        img,
+        Chip(never_sync=True),
+        expect_ok=False,
+        err_has="No answer",
+        extra=lambda r, d: no_erase(r, d) or (None if d.entries == 2 else f"entries {d.entries}"),
+    )
+    flash(
+        "can't autobaud at 460800: falls back to 115200 after a fresh entry",
+        img,
+        Chip(max_baud=200000),
+        extra=lambda r, d: None if r["baud"] == 115200 and d.entries == 2 else (r["baud"], d.entries),
+    )
+    flash(
+        "asked for 115200 straight away",
+        img,
+        Chip(max_baud=200000),
+        baud=115200,
+        extra=lambda r, d: None if r["baud"] == 115200 and d.entries == 1 else r["baud"],
+    )
+    flash("no fallback when told so", img, Chip(max_baud=200000), baud=460800, fallback=460800, expect_ok=False, err_has="No answer")
 
     # retries
-    flash("every 9th SEND_DATA NACKed", img, Chip(nack_every=9),
-          extra=lambda r, d: None if r["retries"] >= d.sd_seen // 9 - 1 > 20 else r["retries"])
-    flash("every 11th SEND_DATA corrupted on the wire", img, Chip(corrupt_every=11),
-          extra=lambda r, d: None if r["retries"] >= d.sd_seen // 11 - 1 > 15 else r["retries"])
-    flash("a byte lost from every 25th SEND_DATA", img, Chip(drop_every=25),
-          extra=lambda r, d: None if r["retries"] >= d.sd_seen // 25 - 1 > 5 and r["downloads"] >= 6 + r["retries"]
-          else (r["retries"], r["downloads"]))
-    flash("ACK lost after every 30th SEND_DATA (written twice)", img, Chip(lose_ack_every=30),
-          extra=lambda r, d: None if r["retries"] >= d.sd_seen // 30 - 1 > 5 else r["retries"])
-    flash("every SEND_DATA NACKed: gives up", img, Chip(nack_every=1), expect_ok=False, err_has="kept failing at 0x00000",
-          extra=lambda r, d: None if r["erased"] else "not marked erased")
-    flash("USB stick pulled mid-write", img, Chip(gone_at_chunk=200), expect_ok=False, err_has="went away",
-          extra=lambda r, d: None if r["erased"] else "not marked erased")
+    flash("every 9th SEND_DATA NACKed", img, Chip(nack_every=9), extra=lambda r, d: None if r["retries"] >= d.sd_seen // 9 - 1 > 20 else r["retries"])
+    flash(
+        "every 11th SEND_DATA corrupted on the wire",
+        img,
+        Chip(corrupt_every=11),
+        extra=lambda r, d: None if r["retries"] >= d.sd_seen // 11 - 1 > 15 else r["retries"],
+    )
+    flash(
+        "a byte lost from every 25th SEND_DATA",
+        img,
+        Chip(drop_every=25),
+        extra=lambda r, d: None if r["retries"] >= d.sd_seen // 25 - 1 > 5 and r["downloads"] >= 6 + r["retries"] else (r["retries"], r["downloads"]),
+    )
+    flash(
+        "ACK lost after every 30th SEND_DATA (written twice)",
+        img,
+        Chip(lose_ack_every=30),
+        extra=lambda r, d: None if r["retries"] >= d.sd_seen // 30 - 1 > 5 else r["retries"],
+    )
+    flash(
+        "every SEND_DATA NACKed: gives up",
+        img,
+        Chip(nack_every=1),
+        expect_ok=False,
+        err_has="kept failing at 0x00000",
+        extra=lambda r, d: None if r["erased"] else "not marked erased",
+    )
+    flash(
+        "USB stick pulled mid-write",
+        img,
+        Chip(gone_at_chunk=200),
+        expect_ok=False,
+        err_has="went away",
+        extra=lambda r, d: None if r["erased"] else "not marked erased",
+    )
 
     # verify
-    flash("CRC wrong once: erased and written again", img, Chip(crc_lie_once=True),
-          extra=lambda r, d: None if r["passes"] == 2 and d.cmds.count(0x2C) == 2 else (r["passes"], d.cmds.count(0x2C)))
+    flash(
+        "CRC wrong once: erased and written again",
+        img,
+        Chip(crc_lie_once=True),
+        extra=lambda r, d: None if r["passes"] == 2 and d.cmds.count(0x2C) == 2 else (r["passes"], d.cmds.count(0x2C)),
+    )
     stuck = next(i for i in range(0x100, len(img)) if img[i] & 0x01)
-    flash("stuck flash bit: CRC mismatch detected", img, Chip(stuck=(stuck, 0xFE)), expect_ok=False,
-          err_has="doesn't match the image after writing it twice",
-          extra=lambda r, d: None if not r["verified"] and not r["reset"] and r["passes"] == 2 else r)
+    flash(
+        "stuck flash bit: CRC mismatch detected",
+        img,
+        Chip(stuck=(stuck, 0xFE)),
+        expect_ok=False,
+        err_has="doesn't match the image after writing it twice",
+        extra=lambda r, d: None if not r["verified"] and not r["reset"] and r["passes"] == 2 else r,
+    )
 
-    flash("progress reported", img, Chip(),
-          extra=lambda r, d: None if ("write", K352, K352) in r["progress"] and ("verify", K352, K352) in r["progress"]
-          else r["progress"][-4:])
+    flash(
+        "progress reported",
+        img,
+        Chip(),
+        extra=lambda r, d: None if ("write", K352, K352) in r["progress"] and ("verify", K352, K352) in r["progress"] else r["progress"][-4:],
+    )
 
     # ---- Intel HEX
     ihex_tests()

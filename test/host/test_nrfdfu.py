@@ -20,6 +20,7 @@ reference (and real .hex files given on the command line).
 
   python test_nrfdfu.py [real.hex ...]
 """
+
 import hashlib
 import json
 import random
@@ -39,13 +40,18 @@ SUCCESS, NOT_SUPPORTED, INVALID_PARAM, NO_RESOURCES, INVALID_OBJECT, NOT_PERMITT
 EXT_INIT_INVALID, EXT_HW, EXT_SD, EXT_SIG_MISSING, EXT_HASH_TYPE, EXT_VERIFY = 4, 6, 7, 8, 9, 0x0C
 
 # golden init packets: Google protobuf + pc-nrfutil's InitPacketPB logic (application, sd_req 0x00)
-GOLDEN_A = ("0a420801123e080110341a0100200028003000388827422408031220a1c8dc3ed8d9d9e05cfaeade7e062fcd0068c8a89b4c021353"
-            "ba5772f25bdab24800520408011200")  # random.Random(7) 5000 bytes, fw 1, hw 52
-GOLDEN_B = ("0a470801124308f8acd1910110341a01002000280030003884d00f42240803122077799b27d51095c161120ce3a56f1b6096126bf1"
-            "d77b74f92d52920b334dd0cd4800520408011200")  # bytes(range(256))*1000 + 01020304, fw 0x12345678, hw 52
+GOLDEN_A = (
+    "0a420801123e080110341a0100200028003000388827422408031220a1c8dc3ed8d9d9e05cfaeade7e062fcd0068c8a89b4c021353"
+    "ba5772f25bdab24800520408011200"
+)  # random.Random(7) 5000 bytes, fw 1, hw 52
+GOLDEN_B = (
+    "0a470801124308f8acd1910110341a01002000280030003884d00f42240803122077799b27d51095c161120ce3a56f1b6096126bf1"
+    "d77b74f92d52920b334dd0cd4800520408011200"
+)  # bytes(range(256))*1000 + 01020304, fw 0x12345678, hw 52
 
 
 # ---------------------------------------------------------------- protobuf (independent of the C code)
+
 
 def varint(v: int) -> bytes:
     out = bytearray()
@@ -64,13 +70,22 @@ def fld(n: int, wt: int, payload) -> bytes:
     return key + varint(len(payload)) + payload
 
 
-def make_init(app: bytes, *, fw=1, hw=52, sd_req=(0,), fw_type=0, hash_type=3, signed=False, both=False, app_size=None,
-              packed=True, drop=(), digest=None) -> bytes:
+def make_init(
+    app: bytes, *, fw=1, hw=52, sd_req=(0,), fw_type=0, hash_type=3, signed=False, both=False, app_size=None, packed=True, drop=(), digest=None
+) -> bytes:
     h = (digest or hashlib.sha256(app).digest())[::-1]
-    f = {1: fld(1, 0, fw), 2: fld(2, 0, hw),
-         3: fld(3, 2, b"".join(varint(x) for x in sd_req)) if packed else b"".join(fld(3, 0, x) for x in sd_req),
-         4: fld(4, 0, fw_type), 5: fld(5, 0, 0), 6: fld(6, 0, 0), 7: fld(7, 0, len(app) if app_size is None else app_size),
-         8: fld(8, 2, fld(1, 0, hash_type) + fld(2, 2, h)), 9: fld(9, 0, 0), 10: fld(10, 2, fld(1, 0, 1) + fld(2, 2, b""))}
+    f = {
+        1: fld(1, 0, fw),
+        2: fld(2, 0, hw),
+        3: fld(3, 2, b"".join(varint(x) for x in sd_req)) if packed else b"".join(fld(3, 0, x) for x in sd_req),
+        4: fld(4, 0, fw_type),
+        5: fld(5, 0, 0),
+        6: fld(6, 0, 0),
+        7: fld(7, 0, len(app) if app_size is None else app_size),
+        8: fld(8, 2, fld(1, 0, hash_type) + fld(2, 2, h)),
+        9: fld(9, 0, 0),
+        10: fld(10, 2, fld(1, 0, 1) + fld(2, 2, b"")),
+    }
     init = b"".join(v for k, v in f.items() if k not in drop)
     cmd = fld(1, 0, 1) + fld(2, 2, init)
     if signed:
@@ -101,6 +116,7 @@ def pb_parse(data: bytes):
                 return v
             if s > 63:
                 raise PBError("varint")
+
     while i < len(data):
         key = rv()
         n, wt = key >> 3, key & 7
@@ -110,13 +126,13 @@ def pb_parse(data: bytes):
             ln = rv()
             if i + ln > len(data):
                 raise PBError("cut")
-            val = data[i:i + ln]
+            val = data[i : i + ln]
             i += ln
         elif wt in (1, 5):
             k = 8 if wt == 1 else 4
             if i + k > len(data):
                 raise PBError("cut")
-            val = data[i:i + k]
+            val = data[i : i + k]
             i += k
         else:
             raise PBError("wire type")
@@ -181,6 +197,7 @@ def decode_init(dat: bytes):
 
 # ---------------------------------------------------------------- images
 
+
 def app_image(n: int, *, seed=1, sp=0x20017F80, reset=None, base=0x1000) -> bytes:
     rnd = random.Random(seed)
     body = bytes(rnd.getrandbits(8) for _ in range(max(0, n - 8)))
@@ -194,7 +211,7 @@ def ihex(chunks, *, uicr=b"", eof=True, seg=False, shuffle=False, bad_sum=False,
     for addr, data in chunks:
         for o in range(0, len(data), width):
             a = addr + o
-            part = data[o:o + width]
+            part = data[o : o + width]
             recs.append((a, part))
     if uicr:
         recs.append((0x10001000, uicr))
@@ -208,6 +225,7 @@ def ihex(chunks, *, uicr=b"", eof=True, seg=False, shuffle=False, bad_sum=False,
         if bad_sum:
             s ^= 1
         return ":" + (b + bytes([s])).hex().upper()
+
     for a, d in recs:
         if seg:
             hi = a >> 4 & 0xF000
@@ -249,14 +267,34 @@ def hex_reference(text: str) -> bytes:
 
 # ---------------------------------------------------------------- the simulated dongle
 
+
 class Dongle:
     MTU_USB = 2 * (1024 + 1) + 1
     PAGE = 4096
 
-    def __init__(self, *, mode="bl", trigger=False, trigger_works=True, hw=52, require_signed=False, sd_present=False,
-                 sd_fwid=0xCA, mtu=MTU_USB, init_max=512, app_max=0xE0000 - 0x3000 - 0x1000, drop_writes=(),
-                 flip_writes=(), flip_all_in_object=None, lose_reply=None, stray_before=None, garbage_before=None,
-                 gone_at_object=None, flash_error=False, erase_ms=85):
+    def __init__(
+        self,
+        *,
+        mode="bl",
+        trigger=False,
+        trigger_works=True,
+        hw=52,
+        require_signed=False,
+        sd_present=False,
+        sd_fwid=0xCA,
+        mtu=MTU_USB,
+        init_max=512,
+        app_max=0xE0000 - 0x3000 - 0x1000,
+        drop_writes=(),
+        flip_writes=(),
+        flip_all_in_object=None,
+        lose_reply=None,
+        stray_before=None,
+        garbage_before=None,
+        gone_at_object=None,
+        flash_error=False,
+        erase_ms=85,
+    ):
         self.now = 0.0
         self.out = []  # (t, bytes)
         self.mode, self.trigger, self.trigger_works = mode, trigger, trigger_works
@@ -442,7 +480,7 @@ class Dongle:
                     return self.reply(op, NOT_PERMITTED)
                 self.obj_size = size
                 self.crc, self.off = self.crc_last, self.off_last
-                del self.flash[self.off:]
+                del self.flash[self.off :]
                 self.reply(op, SUCCESS, delay=self.erase_ms * ((size + self.PAGE - 1) // self.PAGE))
             else:
                 self.reply(op, 7)
@@ -531,7 +569,7 @@ class Dongle:
             return EXT_HW
         sd = ic["sd_req"]
         if self.sd_present:
-            ok = bool(sd) and (sd[0] == 0 and ic["type"] == 0 or self.sd_fwid in sd)
+            ok = bool(sd) and ((sd[0] == 0 and ic["type"] == 0) or self.sd_fwid in sd)
         else:
             ok = not (sd and sd[0] != 0)
         if not ok:
@@ -545,7 +583,7 @@ class Dongle:
         self.crc_last, self.off_last = self.crc, self.off
         if self.off != self.fw_size:
             return self.reply(OP_EXECUTE, SUCCESS)
-        image = bytearray(self.flash[:self.fw_size])
+        image = bytearray(self.flash[: self.fw_size])
         if self.flash_error:
             image[100] ^= 1
         if hashlib.sha256(bytes(image)).digest()[::-1] != self.init["hash"]:
@@ -558,6 +596,7 @@ class Dongle:
 
 # ---------------------------------------------------------------- driving the harness
 
+
 def wsl(p: Path) -> str:
     if sys.platform != "win32":  # Linux (CI): run_all.py puts linux/wsl in front, paths stay as they are
         return p.resolve().as_posix()
@@ -566,8 +605,10 @@ def wsl(p: Path) -> str:
 
 
 def build():
-    cmd = (f"gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "
-           f"-I{wsl(MAIN)} {wsl(HERE / 'nrfdfu_harness.c')} {wsl(MAIN / 'nrfdfu_core.c')} -o {EXE}")
+    cmd = (
+        f"gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "
+        f"-I{wsl(MAIN)} {wsl(HERE / 'nrfdfu_harness.c')} {wsl(MAIN / 'nrfdfu_core.c')} -o {EXE}"
+    )
     r = subprocess.run(["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-c", cmd], capture_output=True, text=True)
     if r.returncode:
         print(r.stdout, r.stderr)
@@ -575,8 +616,9 @@ def build():
 
 
 def run(args, image: bytes, dongle: Dongle | None):
-    p = subprocess.Popen(["wsl", "-d", "Ubuntu-24.04", "--", EXE, *map(str, args), str(len(image))], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.Popen(
+        ["wsl", "-d", "Ubuntu-24.04", "--", EXE, *map(str, args), str(len(image))], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
     rd, wr = p.stdout, p.stdin
     logs, prog = [], []
 
@@ -620,7 +662,7 @@ def run(args, image: bytes, dongle: Dongle | None):
             if off + n > len(image):
                 answer(-1)
             else:
-                answer(0, image[off:off + n])
+                answer(0, image[off : off + n])
         elif op == b"P":
             (k,) = need(1)
             step = need(k).decode()
@@ -736,12 +778,24 @@ def main():
 
     img = app_image(370_000)
     good = make_init(img)
-    parse("golden decodes", bytes.fromhex(GOLDEN_A), ga, image_has="vector table",  # random bytes: no vectors
-          extra=lambda r: None if r["fw"] == 1 and r["hw"] == 52 and r["app_size"] == 5000 and r["sd_req"] == [0] and
-          r["hash"] == hashlib.sha256(ga).digest()[::-1].hex() and not r["signed"] else r)
+    parse(
+        "golden decodes",
+        bytes.fromhex(GOLDEN_A),
+        ga,
+        image_has="vector table",  # random bytes: no vectors
+        extra=lambda r: (
+            None
+            if r["fw"] == 1
+            and r["hw"] == 52
+            and r["app_size"] == 5000
+            and r["sd_req"] == [0]
+            and r["hash"] == hashlib.sha256(ga).digest()[::-1].hex()
+            and not r["signed"]
+            else r
+        ),
+    )
     parse("good dongle app", good, img)
-    parse("signed command (open bootloader ignores it)", make_init(img, signed=True), img,
-          extra=lambda r: None if r["signed"] else r)
+    parse("signed command (open bootloader ignores it)", make_init(img, signed=True), img, extra=lambda r: None if r["signed"] else r)
     parse("unpacked sd_req", make_init(img, packed=False), img)
     parse("command and signed command both", make_init(img, signed=True, both=True), img, parse_has="both")
     parse("SoftDevice update refused", make_init(img, fw_type=1), img, policy_has="SoftDevice update")
@@ -756,8 +810,7 @@ def main():
     parse("empty", b"", img, parse_has="empty")
     parse("a .bin is not a .dat", img[:300], img, parse_has="init packet")
     parse("no init inside", fld(1, 2, fld(1, 0, 1)), img, parse_has="no init command")
-    parse("hash over 32 bytes", fld(1, 2, fld(1, 0, 1) + fld(2, 2, fld(8, 2, fld(1, 0, 3) + fld(2, 2, bytes(33))))), img,
-          parse_has="32 bytes")
+    parse("hash over 32 bytes", fld(1, 2, fld(1, 0, 1) + fld(2, 2, fld(8, 2, fld(1, 0, 3) + fld(2, 2, bytes(33))))), img, parse_has="32 bytes")
     parse("size differs from the .bin", make_init(img, app_size=len(img) - 4), img, image_has="different packages")
     other = bytearray(img)
     other[5000] ^= 1
@@ -773,10 +826,12 @@ def main():
     # ---- Intel HEX
     a1 = app_image(70_000, seed=4)
     hexbin("plain, one block", ihex([(0x1000, a1)]))
-    hexbin("gaps filled with 0xFF, odd length rounded to a word", ihex([(0x1000, a1[:30000]), (0x9000, b"\x11" * 33)]),
-           extra=lambda r: None if r["len"] % 4 == 0 and r["start"] == 0x1000 else r)
-    hexbin("UICR records dropped like nrfutil", ihex([(0x1000, a1)], uicr=b"\x05\x00\x00\x00"),
-           extra=lambda r: None if r["dropped"] == 4 else r)
+    hexbin(
+        "gaps filled with 0xFF, odd length rounded to a word",
+        ihex([(0x1000, a1[:30000]), (0x9000, b"\x11" * 33)]),
+        extra=lambda r: None if r["len"] % 4 == 0 and r["start"] == 0x1000 else r,
+    )
+    hexbin("UICR records dropped like nrfutil", ihex([(0x1000, a1)], uicr=b"\x05\x00\x00\x00"), extra=lambda r: None if r["dropped"] == 4 else r)
     hexbin("records out of order", ihex([(0x1000, a1)], shuffle=True))
     hexbin("type-02 segment addresses", ihex([(0x1000, a1[:20000])], seg=True))
     hexbin("32-byte records crossing 64 KB", ihex([(0xF000, a1)], width=32))
@@ -795,55 +850,106 @@ def main():
             reals.append((Path(real).name, text))
 
     # ---- flashing
-    flash("happy path, 370 KB, already in the bootloader", img, Dongle(),
-          extra=lambda r, d: None if r["entered"] == "already in the bootloader" and r["chunk"] == 1024 and
-          r["obj_max"] == 4096 and r["retries"] == 0 and d.prn_set == 0 and d.max_write == 1024 else r)
+    flash(
+        "happy path, 370 KB, already in the bootloader",
+        img,
+        Dongle(),
+        extra=lambda r, d: (
+            None
+            if r["entered"] == "already in the bootloader"
+            and r["chunk"] == 1024
+            and r["obj_max"] == 4096
+            and r["retries"] == 0
+            and d.prn_set == 0
+            and d.max_write == 1024
+            else r
+        ),
+    )
     flash("init packet from the zip (pc-nrfutil bytes)", img, Dongle(), dat=good)
     flash("signed init packet on the open bootloader", img, Dongle(), dat=make_init(img, signed=True))
-    flash("app running, DFU trigger (DTR set again on the new port)", img, Dongle(mode="app", trigger=True),
-          extra=lambda r, d: None if r["entered"] == "DFU trigger" and d.enter_calls == 1 else r["entered"])
-    flash("app running, no DFU trigger (NCS build): press RESET", img, Dongle(mode="app"), expect_ok=False,
-          err_has="press its RESET button", extra=untouched)
-    flash("trigger sent, bootloader never shows", img, Dongle(mode="app", trigger=True, trigger_works=False),
-          expect_ok=False, err_has="didn't come up", extra=untouched)
-    flash("UART-sized MTU (131)", img[:50_000], Dongle(mtu=131),
-          extra=lambda r, d: None if r["chunk"] == 64 and d.max_write == 64 else r)
-    flash("old bootloader with a 64-byte init buffer", img, Dongle(init_max=64), expect_ok=False, err_has="at most 64",
-          extra=untouched)
-    flash("bootloader of another board (hw_version 53)", img, Dongle(hw=53), expect_ok=False,
-          err_has="hardware version", extra=lambda r, d: untouched(r, d) or (None if r["ext"] == 6 else r["ext"]))
-    flash("secure bootloader (signed updates only)", img, Dongle(require_signed=True), expect_ok=False,
-          err_has="wants signed updates", extra=untouched)
-    flash("needs S140, dongle has no SoftDevice", sdapp, Dongle(), dat=make_init(sdapp, sd_req=(0xCA,)), expect_ok=False,
-          err_has="SoftDevice", extra=untouched)
+    flash(
+        "app running, DFU trigger (DTR set again on the new port)",
+        img,
+        Dongle(mode="app", trigger=True),
+        extra=lambda r, d: None if r["entered"] == "DFU trigger" and d.enter_calls == 1 else r["entered"],
+    )
+    flash("app running, no DFU trigger (NCS build): press RESET", img, Dongle(mode="app"), expect_ok=False, err_has="press its RESET button", extra=untouched)
+    flash(
+        "trigger sent, bootloader never shows",
+        img,
+        Dongle(mode="app", trigger=True, trigger_works=False),
+        expect_ok=False,
+        err_has="didn't come up",
+        extra=untouched,
+    )
+    flash("UART-sized MTU (131)", img[:50_000], Dongle(mtu=131), extra=lambda r, d: None if r["chunk"] == 64 and d.max_write == 64 else r)
+    flash("old bootloader with a 64-byte init buffer", img, Dongle(init_max=64), expect_ok=False, err_has="at most 64", extra=untouched)
+    flash(
+        "bootloader of another board (hw_version 53)",
+        img,
+        Dongle(hw=53),
+        expect_ok=False,
+        err_has="hardware version",
+        extra=lambda r, d: untouched(r, d) or (None if r["ext"] == 6 else r["ext"]),
+    )
+    flash("secure bootloader (signed updates only)", img, Dongle(require_signed=True), expect_ok=False, err_has="wants signed updates", extra=untouched)
+    flash("needs S140, dongle has no SoftDevice", sdapp, Dongle(), dat=make_init(sdapp, sd_req=(0xCA,)), expect_ok=False, err_has="SoftDevice", extra=untouched)
     flash("needs S140, dongle has it", sdapp, Dongle(sd_present=True), dat=make_init(sdapp, sd_req=(0xCA,)))
     flash("sd_req 0 on a dongle with a SoftDevice (app replaces it)", img, Dongle(sd_present=True))
     big = app_image(0xDD000)
     flash("no room for it", big, Dongle(), expect_ok=False, err_has="insufficient resources", extra=untouched)
-    flash("dropped writes (RX pool full): objects resent", img, Dongle(drop_writes={5, 77, 200}),
-          extra=lambda r, d: None if r["retries"] == 3 else r["retries"])
-    flash("bit flips on the way in: objects resent", img, Dongle(flip_writes={1, 150, 151}),
-          extra=lambda r, d: None if r["retries"] >= 2 else r["retries"])
-    flash("one object always damaged: gives up, waits in the bootloader", img, Dongle(flip_all_in_object=9),
-          expect_ok=False, err_has="kept arriving damaged at 9%", extra=stuck_in_bl)
+    flash(
+        "dropped writes (RX pool full): objects resent", img, Dongle(drop_writes={5, 77, 200}), extra=lambda r, d: None if r["retries"] == 3 else r["retries"]
+    )
+    flash("bit flips on the way in: objects resent", img, Dongle(flip_writes={1, 150, 151}), extra=lambda r, d: None if r["retries"] >= 2 else r["retries"])
+    flash(
+        "one object always damaged: gives up, waits in the bootloader",
+        img,
+        Dongle(flip_all_in_object=9),
+        expect_ok=False,
+        err_has="kept arriving damaged at 9%",
+        extra=stuck_in_bl,
+    )
     flash("a reply lost", img, Dongle(lose_reply=40), expect_ok=False, err_has="didn't answer", extra=stuck_in_bl)
     flash("stray frames before a reply", img, Dongle(stray_before=30))
     flash("SLIP garbage before a reply", img, Dongle(garbage_before=25))
-    flash("stick pulled mid-upload", img, Dongle(gone_at_object=40), expect_ok=False, err_has="went away",
-          extra=lambda r, d: None if r["app_erased"] else r)
-    flash("flash error caught by the bootloader's SHA-256", img, Dongle(flash_error=True), expect_ok=False,
-          err_has="doesn't match the hash", extra=lambda r, d: None if r["app_erased"] and r["ext"] == 0x0C else r)
-    flash("init packet for another file: dongle never touched", img, Dongle(), dat=make_init(app_image(370_000, seed=9)),
-          expect_ok=False, err_has="SHA-256", extra=lambda r, d: None if not d.out and d.uploads == 0 and d.dtr is False else "touched")
-    flash("bootloader update: dongle never touched", img, Dongle(), dat=make_init(img, fw_type=2), expect_ok=False,
-          err_has="only applications", extra=lambda r, d: None if d.dtr is False else "touched")
+    flash("stick pulled mid-upload", img, Dongle(gone_at_object=40), expect_ok=False, err_has="went away", extra=lambda r, d: None if r["app_erased"] else r)
+    flash(
+        "flash error caught by the bootloader's SHA-256",
+        img,
+        Dongle(flash_error=True),
+        expect_ok=False,
+        err_has="doesn't match the hash",
+        extra=lambda r, d: None if r["app_erased"] and r["ext"] == 0x0C else r,
+    )
+    flash(
+        "init packet for another file: dongle never touched",
+        img,
+        Dongle(),
+        dat=make_init(app_image(370_000, seed=9)),
+        expect_ok=False,
+        err_has="SHA-256",
+        extra=lambda r, d: None if not d.out and d.uploads == 0 and d.dtr is False else "touched",
+    )
+    flash(
+        "bootloader update: dongle never touched",
+        img,
+        Dongle(),
+        dat=make_init(img, fw_type=2),
+        expect_ok=False,
+        err_has="only applications",
+        extra=lambda r, d: None if d.dtr is False else "touched",
+    )
     tiny = app_image(100, reset=0x1041)
     flash("tiny image (100 bytes, one short object)", tiny, Dongle())
     exact = app_image(4096 * 20)
     flash("exactly 20 pages", exact, Dongle(), extra=lambda r, d: None if d.objects == 20 else d.objects)
-    flash("progress reported", img, Dongle(),
-          extra=lambda r, d: None if r["progress"][-1] == ("upload", len(img), len(img)) and len(r["progress"]) == 91
-          else r["progress"][-2:])
+    flash(
+        "progress reported",
+        img,
+        Dongle(),
+        extra=lambda r, d: None if r["progress"][-1] == ("upload", len(img), len(img)) and len(r["progress"]) == 91 else r["progress"][-2:],
+    )
     hx = ihex([(0x1000, app_image(120_000, seed=5)), (0x20000, b"\x22" * 1001)], uicr=b"\x01\x02\x03\x04")
     flash("Intel HEX end to end (gap, UICR dropped)", hx.encode(), Dongle(), mode="hex")
     for name, text in reals:

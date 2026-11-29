@@ -10,6 +10,7 @@ still there.
 
   python tools/dongle_store_test.py <real ncp .gbl> [COM3] [port 8766]
 """
+
 import asyncio
 import re
 import sys
@@ -21,7 +22,7 @@ import serial
 from aiohttp import web
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "test" / "host"))
-from test_ncpflash import gbl  # noqa: E402
+from test_ncpflash import gbl
 
 REAL = Path(sys.argv[1]).read_bytes()
 PORT_NAME = sys.argv[2] if len(sys.argv) > 2 else "COM3"

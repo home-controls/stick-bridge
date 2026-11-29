@@ -6,6 +6,7 @@ Each trace is fed byte by byte and in random chunks with several seeds: the resu
 
   python test_decoder.py            (from Windows; builds and runs the harness in WSL with ASan + UBSan)
 """
+
 import json
 import random
 import struct
@@ -81,12 +82,32 @@ class Script:
         self.t = 100_000
         self.host_frm = self.ncp_frm = 0
         self.seq = 0
-        self.e = {"host": dict.fromkeys(("bytes", "frames", "data", "ack", "nak", "rst", "rstack", "error", "retx",
-                                         "crc_err", "cancel", "substitute", "oversize"), 0)}
+        self.e = {
+            "host": dict.fromkeys(("bytes", "frames", "data", "ack", "nak", "rst", "rstack", "error", "retx", "crc_err", "cancel", "substitute", "oversize"), 0)
+        }
         self.e["ncp"] = dict(self.e["host"])
-        for k in ("ezsp_cmds", "ezsp_responses", "ezsp_callbacks", "zb_rx", "zb_unicast", "zb_broadcast",
-                  "zb_multicast", "zb_sent_ok", "zb_sent_fail", "route_errors", "net_status", "joins", "leaves",
-                  "id_conflicts", "rtt_n", "rtt_sum_us", "rtt_max_us", "ack_n", "ack_sum_us", "ack_max_us"):
+        for k in (
+            "ezsp_cmds",
+            "ezsp_responses",
+            "ezsp_callbacks",
+            "zb_rx",
+            "zb_unicast",
+            "zb_broadcast",
+            "zb_multicast",
+            "zb_sent_ok",
+            "zb_sent_fail",
+            "route_errors",
+            "net_status",
+            "joins",
+            "leaves",
+            "id_conflicts",
+            "rtt_n",
+            "rtt_sum_us",
+            "rtt_max_us",
+            "ack_n",
+            "ack_sum_us",
+            "ack_max_us",
+        ):
             self.e[k] = 0
         self.e["rtt_hist"] = [0] * 12
         self.devices: dict[int, dict] = {}
@@ -108,8 +129,9 @@ class Script:
         self.e["host" if d == HOST else "ncp"][kind] += n
 
     def dev(self, short: int) -> dict:
-        return self.devices.setdefault(short, {"rx": 0, "tx_ok": 0, "tx_fail": 0, "route_err": 0, "lqi": 0, "rssi": 0,
-                                               "ieee": "0000000000000000", "last_fail_status": 0})
+        return self.devices.setdefault(
+            short, {"rx": 0, "tx_ok": 0, "tx_fail": 0, "route_err": 0, "lqi": 0, "rssi": 0, "ieee": "0000000000000000", "last_fail_status": 0}
+        )
 
     # ------------------------------------------------------------- host side
 
@@ -230,17 +252,20 @@ def build(rnd: random.Random) -> Script:
         s.host_ack()
 
     # callbacks: messages heard from five devices
-    devs = {0x072F: (0x00124B0012345601, 160, -61), 0x3BE9: (0x00124B0012345602, 90, -79),
-            0x1A2B: (0x00124B0012345603, 40, -88), 0xC177: (0x00124B0000005604, 230, -50),
-            0x0D9A: (0x0, 120, -70)}
+    devs = {
+        0x072F: (0x00124B0012345601, 160, -61),
+        0x3BE9: (0x00124B0012345602, 90, -79),
+        0x1A2B: (0x00124B0012345603, 40, -88),
+        0xC177: (0x00124B0000005604, 230, -50),
+        0x0D9A: (0x0, 120, -70),
+    }
     for rnd_round in range(4):
         for short, (ieee, lqi, rssi) in devs.items():
             lq = max(0, min(255, lqi + rnd.randint(-5, 5)))
             rs = max(-100, min(-20, rssi + rnd.randint(-3, 3)))
             # message contents chosen so the randomised bytes hit every reserved value (stuffing coverage)
             contents = bytes([0x18, 0x01, 0x0A, 0x00, 0x00, 0x10, rnd_round])
-            params = (bytes([0]) + APS + struct.pack("<HQBBBbI", short, ieee, 0xFF, 0xFF, lq, rs, 0)
-                      + bytes([len(contents)]) + contents)
+            params = bytes([0]) + APS + struct.pack("<HQBBBbI", short, ieee, 0xFF, 0xFF, lq, rs, 0) + bytes([len(contents)]) + contents
             s.callback(0x0045, params)
             d = s.dev(short)
             d["rx"] += 1
@@ -273,6 +298,7 @@ def build(rnd: random.Random) -> Script:
             else:
                 d["tx_fail"] += 1
                 d["last_fail_status"] = status
+
     for _ in range(3):
         sent(0, 0, 0x072F)
     for _ in range(2):
@@ -340,8 +366,10 @@ def wsl(p: Path) -> str:
 def build_harness() -> str:
     exe = "/tmp/zbb_harness"
     srcs = " ".join(wsl(MAIN / f) for f in ("ezsp_decode.c", "stats.c"))
-    cmd = (f"gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=address,undefined "
-           f"-fno-sanitize-recover=all -I{wsl(HERE / 'stubs')} -I{wsl(MAIN)} {wsl(HERE / 'harness.c')} {srcs} -o {exe}")
+    cmd = (
+        f"gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=address,undefined "
+        f"-fno-sanitize-recover=all -I{wsl(HERE / 'stubs')} -I{wsl(MAIN)} {wsl(HERE / 'harness.c')} {srcs} -o {exe}"
+    )
     r = subprocess.run(["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-c", cmd], capture_output=True, text=True)
     if r.returncode:
         print(r.stdout, r.stderr)
@@ -364,13 +392,34 @@ def compare(s: Script, got: dict, label: str) -> list[str]:
     def eq(name, want, have):
         if want != have:
             bad.append(f"{label}: {name}: want {want}, got {have}")
+
     eq("lock_violations", 0, got["lock_violations"])
     for side in ("host", "ncp"):
         for k, v in e[side].items():
             eq(f"{side}.{k}", v, got[side][k])
-    for k in ("ezsp_cmds", "ezsp_responses", "ezsp_callbacks", "zb_rx", "zb_unicast", "zb_broadcast", "zb_multicast",
-              "zb_sent_ok", "zb_sent_fail", "route_errors", "net_status", "joins", "leaves", "id_conflicts",
-              "rtt_n", "rtt_sum_us", "rtt_max_us", "rtt_hist", "ack_n", "ack_sum_us", "ack_max_us"):
+    for k in (
+        "ezsp_cmds",
+        "ezsp_responses",
+        "ezsp_callbacks",
+        "zb_rx",
+        "zb_unicast",
+        "zb_broadcast",
+        "zb_multicast",
+        "zb_sent_ok",
+        "zb_sent_fail",
+        "route_errors",
+        "net_status",
+        "joins",
+        "leaves",
+        "id_conflicts",
+        "rtt_n",
+        "rtt_sum_us",
+        "rtt_max_us",
+        "rtt_hist",
+        "ack_n",
+        "ack_sum_us",
+        "ack_max_us",
+    ):
         eq(k, e[k], got[k])
     eq("ezsp_version", 19, got["ezsp_version"])
     eq("stack_version", 0x9110, got["stack_version"])
@@ -487,8 +536,10 @@ def main() -> None:
         print("\n".join(problems[:60]))
         print(f"\n{len(problems)} mismatches")
         sys.exit(1)
-    print("decoder: all counters, devices, events and history match (3 scripts x 6 feeds), fuzz survived, "
-          f"{len(STACK_CASES)} stack status cases, device table overflow OK (ASan+UBSan clean)")
+    print(
+        "decoder: all counters, devices, events and history match (3 scripts x 6 feeds), fuzz survived, "
+        f"{len(STACK_CASES)} stack status cases, device table overflow OK (ASan+UBSan clean)"
+    )
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ fail, so the scenarios really pin the rules down.
 
   python test_radio.py
 """
+
 import subprocess
 import sys
 import tempfile
@@ -24,8 +25,11 @@ EXE = "/tmp/radio_harness"
 MUTATIONS = [
     ("J3 always radio 0", "if (dev->port == 0) {", "if (dev->port == 255) {"),
     ("unknown stick may take a saved radio", "|| !radio_ident_empty(&slots[i].bound)) continue;", ") continue;"),
-    ("serial match ignores in-use", "            if (in_use[i]) {\n                serial_clash = true;",
-     "            if (0) {\n                serial_clash = true;"),
+    (
+        "serial match ignores in-use",
+        "            if (in_use[i]) {\n                serial_clash = true;",
+        "            if (0) {\n                serial_clash = true;",
+    ),
     ("port match ignored", "if (b->port != dev->port && !(i == 0 && b->port == 0 && !b->serial[0])) continue;", ""),
     ("J3 serial-less leniency gone", "&& !(i == 0 && b->port == 0 && !b->serial[0])", ""),
     ("duplicate serial ignores port", "int pick = matches > 1 ? (same_port != RADIO_NONE ? same_port : first) : first;", "int pick = first;"),
@@ -33,9 +37,12 @@ MUTATIONS = [
     ("port 80 allowed", "l->tcp_port == 80", "l->tcp_port == 81"),
     ("trailing junk in host allowed", "if (strlen(s) != strlen(back)) return false;", ""),
     ("ZHA allowed on radio 1", "if (i == 0 && l->role == RADIO_ROLE_ZHA) {", "if (i == 9 && l->role == RADIO_ROLE_ZHA) {"),
-    ("ZHA has no name", "        case RADIO_ROLE_ZHA: return \"ZHA\";\n", ""),
-    ("assign skips the lowest free radio", "        *result = RA_NEW;\n        return i;",
-     "        *result = RA_NEW;\n        if (i + 1 < RADIO_MAX && !in_use[i + 1] && radio_ident_empty(&slots[i + 1].bound)) return i + 1;\n        return i;"),
+    ("ZHA has no name", '        case RADIO_ROLE_ZHA: return "ZHA";\n', ""),
+    (
+        "assign skips the lowest free radio",
+        "        *result = RA_NEW;\n        return i;",
+        "        *result = RA_NEW;\n        if (i + 1 < RADIO_MAX && !in_use[i + 1] && radio_ident_empty(&slots[i + 1].bound)) return i + 1;\n        return i;",
+    ),
     ("ZHA guessed on radio 1", "default: return i == 0 ? RADIO_ROLE_ZIGBEE : RADIO_ROLE_ZHA;", "default: return i < 0 ? RADIO_ROLE_ZIGBEE : RADIO_ROLE_ZHA;"),
     ("allowed host not inherited", "memcpy(l.allow, links[0].allow, sizeof(l.allow));", ";"),
     ("port clash on adopt", "l.tcp_port = radio_pick_port(links, shown_mask, i);", "l.tcp_port = (uint16_t)(RADIO_PORT_BASE + i + 0 * shown_mask);"),
@@ -44,15 +51,22 @@ MUTATIONS = [
     ("missing shown as hidden", "if (set_up) return RS_MISSING;", "if (set_up && 0) return RS_MISSING;"),
     ("unplug frees while flashing", "return !set_up && !flashing;", "return !set_up || (flashing && 0);"),
     ("unplug frees a set-up radio", "return !set_up && !flashing;", "return (!set_up || 1) && !flashing;"),
-    ("stale binding never freed", "if (bound[i] && !set_up[i] && !present[i]) m |= 1u << i;", "if (bound[i] && !set_up[i] && !present[i] && i < 0) m |= 1u << i;"),
+    (
+        "stale binding never freed",
+        "if (bound[i] && !set_up[i] && !present[i]) m |= 1u << i;",
+        "if (bound[i] && !set_up[i] && !present[i] && i < 0) m |= 1u << i;",
+    ),
     ("stale frees set-up radios", "if (bound[i] && !set_up[i] && !present[i])", "if (bound[i] && (!set_up[i] || 1) && !present[i])"),
     ("migration loses set-up", "set_up_out[i] = bound[i];", "set_up_out[i] = false;"),
     ("migration: on radios lose their port", "(was_on[i] ? pass != 0 : pass != 1)", "(pass != 0)"),
-    ("migration: off radios listen for anyone", "if (!was_on[i] && links[i].allow[0] == 0 && links[0].allow[0] != 0) {",
-     "if (!was_on[i] && links[i].allow[0] == 0 && links[0].allow[0] != 0 && 0) {"),
+    (
+        "migration: off radios listen for anyone",
+        "if (!was_on[i] && links[i].allow[0] == 0 && links[0].allow[0] != 0) {",
+        "if (!was_on[i] && links[i].allow[0] == 0 && links[0].allow[0] != 0 && 0) {",
+    ),
     ("hidden radio's port checked", "if (!shown) continue;  // a radio nobody uses", "if (shown && 0) continue;  // a radio nobody uses"),
     ("ports txt overflow unchecked", "if (w < 0 || (size_t)w >= n - len) {", "if (w < 0) {"),
-    ("no re-force rate limit","now_us - *last_us < RADIO_REFORCE_US", "0"),
+    ("no re-force rate limit", "now_us - *last_us < RADIO_REFORCE_US", "0"),
     ("same stick by port despite serials", "if (a->serial[0] && b->serial[0]) return strcmp(a->serial, b->serial) == 0;", ""),
 ]
 
@@ -69,9 +83,23 @@ def wsl(*args: str) -> subprocess.CompletedProcess:
 
 
 def build(core: Path, exe: str, inc: Path) -> subprocess.CompletedProcess:
-    return wsl("gcc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
-               "-fno-sanitize-recover=all", "-I", wsl_path(inc), wsl_path(HERE / "radio_harness.c"),
-               wsl_path(core), "-o", exe)
+    return wsl(
+        "gcc",
+        "-std=c11",
+        "-O1",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsanitize=address,undefined",
+        "-fno-sanitize-recover=all",
+        "-I",
+        wsl_path(inc),
+        wsl_path(HERE / "radio_harness.c"),
+        wsl_path(core),
+        "-o",
+        exe,
+    )
 
 
 def main() -> int:
