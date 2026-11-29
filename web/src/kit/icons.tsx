@@ -76,7 +76,7 @@ export function Icon({ name, size = 20, class: cls, title }: { name: IconName | 
   );
 }
 
-/** The shared logo (the Zigbee mark), the same in every app. */
-export function Logo({ size = 24, title }: { size?: number; title?: string }): JSX.Element {
-  return <img class="logo" src={LOGO_PNG} width={size} height={size} alt={title ?? ""} aria-hidden={title ? undefined : "true"} draggable={false} />;
+/** The app's logo: the Zigbee mark by default; other Home Controls apps pass `MARKS[id].mark` (logos.ts). */
+export function Logo({ size = 24, title, src = LOGO_PNG }: { size?: number; title?: string; src?: string }): JSX.Element {
+  return <img class="logo" src={src} width={size} height={size} alt={title ?? ""} aria-hidden={title ? undefined : "true"} draggable={false} />;
 }

@@ -3,9 +3,9 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { auth, config, loadAuth, loadConfig, post, rebootNeeded, toast } from "../store";
-import { Card, Field, Seg, copyText } from "../ui";
-import { Icon } from "../icons";
-import { confirmIt } from "../dialog";
+import { Card, Field, Seg, copyText } from "../kit/ui";
+import { Icon } from "../kit/icons";
+import { confirmIt } from "../kit/dialog";
 import type { Config, UpdateTrain } from "../types";
 import { Msg, RadiosSettingsCard } from "./Radios";
 
@@ -37,7 +37,7 @@ function NetworkCard() {
   return (
     <Card title={<><Icon name="router" size={18} /> Network</>}>
       <form onSubmit={(e) => { e.preventDefault(); void save({ mode: d.mode, ip: d.ip.trim(), mask: d.mask.trim(), gw: d.gw.trim(), dns: d.dns.trim(), hostname: d.hostname.trim().toLowerCase() }, setM); }}>
-        <div style={{ marginBottom: "12px" }}>
+        <div style={{ marginBottom: "var(--space-3)" }}>
           <Seg label="Address" value={d.mode} onChange={(v) => upd({ mode: v })} options={[{ v: "dhcp", label: "DHCP" }, { v: "static", label: "Static IP" }]} />
         </div>
         <div class="form-grid two">
@@ -146,7 +146,7 @@ function TokenCard() {
           <button type="button" class="icon-btn" title="Copy" aria-label="Copy" onClick={async () => toast((await copyText(tok)) ? "Copied" : "Copy failed")}><Icon name="copy" size={16} /></button>
         </pre>
       )}
-      <div class="form-actions" style={{ marginTop: "10px" }}>
+      <div class="form-actions" style={{ marginTop: "var(--space-3)" }}>
         <button type="button" class="btn primary" onClick={create}><Icon name="plus" size={15} /> {has ? "New token" : "Create token"}</button>
         {has && <button type="button" class="btn" onClick={revoke}>Revoke</button>}
       </div>

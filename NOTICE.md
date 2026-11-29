@@ -7,7 +7,8 @@ binaries include all of them.
 ## Not covered by the MIT licence
 
 **The Zigbee logo** (`web/src/kit/assets/zigbee-logo.png`, also embedded in `main/web/index.html` and so
-in every firmware image) is a trademark of the Connectivity Standards Alliance. The maintainer uses it
+in every firmware image, because the kit's app list shows it for Zigbee Studio and Zigbee Sniffer; the
+dashboard's own logo is the Stick Bridge mark) is a trademark of the Connectivity Standards Alliance. The maintainer uses it
 under a licence that is not passed on to you. It is **not** part of the MIT-licensed Software: if you
 fork or redistribute this project, replace it with your own artwork.
 

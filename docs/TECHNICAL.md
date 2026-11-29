@@ -4,11 +4,12 @@ Puts USB radio sticks (Zigbee, Thread, Z-Wave) on the network so they can sit in
 away from the Home Assistant box. Custom ESP-IDF firmware with its own dashboard. Formerly **Zigbee
 Bridge**; the names kept for compatibility are in [COMPATIBILITY.md](COMPATIBILITY.md).
 
-Shares one look and one logo with two Zigbee apps: **Zigbee Studio** ([zigbee-studio](https://github.com/home-controls/zigbee-studio), the
+Shares one look with the other Home Controls apps, among them **Zigbee Studio** ([zigbee-studio](https://github.com/home-controls/zigbee-studio), the
 Zigbee2MQTT UI add-on, which also shows this bridge) and **Zigbee Sniffer** ([zigbee-sniffer](https://github.com/home-controls/zigbee-sniffer)).
-The dashboard is built on the shared **Zigbee UI** kit ([zigbee-ui](https://github.com/home-controls/zigbee-ui)), copied into
+Its logo is its own Stick Bridge mark (a tree stick with a single leaf), not the Zigbee logo.
+The dashboard is built on the shared **Home Controls UI** kit ([home-controls-ui](https://github.com/home-controls/home-controls-ui)), copied into
 `web/src/kit/`; don't edit it here (`npm run build` runs `node src/kit/check.mjs`, which fails on a
-hand-edited copy): change the kit, then `node <zigbee-ui>/tools/sync.mjs web/src/kit`. The firmware
+hand-edited copy): change the kit, then `node <home-controls-ui>/tools/sync.mjs web/src/kit`. The firmware
 project and image are called `zigbee_eth_bridge`.
 
 ```
@@ -41,7 +42,7 @@ Zigbee2MQTT runs on. Zigbee2MQTT then uses (with your bridge's address):
 - Decodes ASH + EZSP (v14+) passively in both directions: link errors (CRC/NAK/retransmit), EZSP command
   round trip, messages in, deliveries ok/failed, per-device last-hop RSSI/LQI and delivery, route errors,
   joins/leaves, network up/down, coordinator firmware version. Layouts checked against zigbee-herdsman.
-- Dashboard (Preact + signals on the Zigbee UI kit): Overview, Devices,
+- Dashboard (Preact + signals on the Home Controls UI kit): Overview, Devices,
   Events, Settings, System (firmware upload, log storage, live + stored log).
 - **First boot:** no password exists; the page asks for one. **Factory reset:** power the board on
   5 times in a row, each time for under 10 s (PoE: unplug and replug), or System → Factory reset.

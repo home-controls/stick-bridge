@@ -42,8 +42,9 @@ in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
 - **Commit `main/web/index.html`** whenever you change `web/`: it's the page built into the firmware, and
   CI fails if it doesn't match a fresh build.
-- **Don't edit `web/src/kit/`** by hand: it's a copy of the shared UI kit
-  ([zigbee-ui](https://github.com/home-controls/zigbee-ui)). Change it there, then sync it.
+- **Don't edit `web/src/kit/`** by hand: it's a copy of the shared UI kit, Home Controls UI
+  ([home-controls-ui](https://github.com/home-controls/home-controls-ui)). Change it there, then sync it
+  (`node <home-controls-ui>/tools/sync.mjs web/src/kit`).
 - **Keep risky logic in the ESP-free `*_core.c` files** and give it a host test in `test/host/`.
 - **Don't rename the identifiers listed in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)** (the image's
   project name, mDNS service, API id, metric names): bridges in the field and Zigbee Studio rely on them.

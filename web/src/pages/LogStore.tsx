@@ -3,11 +3,11 @@
 
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { api, post, toast, usePoll } from "../store";
-import { bytes, duration } from "../format";
+import { bytes, duration } from "../kit/format";
 import type { LogsInfo } from "../types";
-import { Card, Chip, Empty, Seg } from "../ui";
-import { Icon } from "../icons";
-import { confirmIt } from "../dialog";
+import { Card, Chip, Empty, Seg } from "../kit/ui";
+import { Icon } from "../kit/icons";
+import { confirmIt } from "../kit/dialog";
 
 const TAIL = 256 * 1024;  // what the viewer loads: the newest ~256 KB (a couple of thousand lines)
 const SHOW = 2000;        // lines rendered at most
@@ -87,7 +87,7 @@ export function LogStorage() {
           {sd.state === "ok" ? <>
             <div class="meter"><i style={{ width: `${sdPct}%`, background: "var(--accent)" }} /></div>
             <p class="field-help">{bytes((sd.total ?? 0) - (sd.free ?? 0))} of {bytes(sd.total ?? 0)} used · {sd.file_count} day files, {bytes(sd.file_bytes ?? 0)} · card {sd.card}, {Math.round((sd.khz ?? 0) / 1000)} MHz</p>
-            {files.length ? <ul class="file-list">
+            {files.length ? <ul class="file-list t-small">
               {shown.map((x) => (
                 <li><a href={`/api/logs/text?src=sd&name=${encodeURIComponent(x.name)}&download=1`} download><Icon name="download" size={14} /> {x.name}</a><span class="muted small">{bytes(x.size)}</span></li>
               ))}

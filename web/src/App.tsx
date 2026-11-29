@@ -1,11 +1,11 @@
-// The shell: the Zigbee UI kit's (logo + name, tabs on top or at the bottom on a phone, status pills,
+// The shell: the Home Controls UI kit's (logo + name, tabs on top or at the bottom on a phone, status pills,
 // one banner, one dialog, toasts), with the bridge's pills and banners.
 
 import { useEffect } from "preact/hooks";
 import { ROLE_CLIENT, auth, awaitReboot, post, reachable, rebootNeeded, refreshAll, setRadioPick, startPolling, status, toast } from "./store";
-import { Icon } from "./icons";
-import { href, route } from "./route";
-import { confirmIt } from "./dialog";
+import { Icon } from "./kit/icons";
+import { href, route, setDefaultPage } from "./kit/route";
+import { confirmIt } from "./kit/dialog";
 import { Pill, Shell, Splash } from "./kit/shell";
 import { Toasts } from "./kit/toast";
 import { initTheme } from "./kit/theme";
@@ -26,6 +26,7 @@ const NAV = [
 ];
 
 initTheme("zb.theme");
+setDefaultPage("overview");  // an empty hash is the Overview
 
 export async function rebootNow() {
   if (!(await confirmIt({ title: "Reboot the bridge?", body: "Every radio's client (Zigbee2MQTT and the others) loses its stick for about 10 seconds and reconnects by itself.", confirm: "Reboot" }))) return;
@@ -47,7 +48,7 @@ export function App() {
   }, [a?.authed]);
 
   if (!a) {
-    return <Splash>{reachable.value ? "Connecting…" : "Can't reach the bridge, retrying…"}</Splash>;
+    return <Splash app="bridge">{reachable.value ? "Connecting…" : "Can't reach the bridge, retrying…"}</Splash>;
   }
   if (!a.authed) return <><Auth state={a} /><Toasts /></>;
 

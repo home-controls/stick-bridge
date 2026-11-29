@@ -3,7 +3,7 @@
 import { useState } from "preact/hooks";
 import type { AuthState } from "../types";
 import { loadAuth, post } from "../store";
-import { Logo } from "../icons";
+import { Brand } from "../kit/shell";
 
 function strength(p: string): number {
   let s = 0;
@@ -46,7 +46,7 @@ export function Auth({ state }: { state: AuthState }) {
   return (
     <div class="auth-wrap">
       <div class="dialog auth-card">
-        <div class="brand"><Logo size={28} /><span>Stick Bridge</span></div>
+        <Brand app="bridge" />
         <p class="muted small" style={{ margin: 0 }}>{state.hostname} · firmware {state.version}</p>
         <form onSubmit={submit}>
           {setup ? (

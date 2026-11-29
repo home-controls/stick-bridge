@@ -4,9 +4,10 @@
 import { useState } from "preact/hooks";
 import { devices, atUptime, extraRadios, radioAt, radioPick, status } from "../store";
 import { RadioStatsCard, RadioSwitcher, ROLE_LABEL } from "./Radios";
-import { ago, matches, num, slStatus } from "../format";
-import { Chip, Empty, Lqi, Rssi, Search } from "../ui";
-import { Icon } from "../icons";
+import { ago, matches, count as num } from "../kit/format";
+import { slStatus } from "../format";
+import { Chip, Empty, Lqi, Rssi, Search } from "../kit/ui";
+import { Icon } from "../kit/icons";
 import type { ZbDevice } from "../types";
 
 type Key = "short" | "ieee" | "rx" | "last" | "rssi_avg" | "lqi_avg" | "succ" | "tx_fail" | "route_err";
