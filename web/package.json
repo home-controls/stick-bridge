@@ -19,6 +19,6 @@
     "@biomejs/biome": "2.6.9",
     "@preact/preset-vite": "2.10.6",
     "typescript": "7.0.2",
-    "vite": "8.3.8"
+    "vite": "8.4.0"
   }
 }
