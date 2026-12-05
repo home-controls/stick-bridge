@@ -2,6 +2,10 @@
 
 Each version's notes are what the bridge shows before installing it, so keep them under 500 bytes.
 
+## 2.3.2
+
+Security fixes: the dashboard only answers to the bridge's address and local names, so another site can't reach it through your browser; changing the password counts wrong tries like the login; a locked-out address stays locked. Browsers stay signed in while used. Bytes to a stick that paused are no longer dropped, ZHA sticks on radios 2-4 get XON/XOFF, and the dashboard follows a restart or a new address. Please update.
+
 ## 2.3.1
 
 The dashboard is on Home Controls UI 2.2.0, the shared look of the Home Controls apps. Stick Bridge has its own logo now, a tree stick with a single leaf, in the header, on the sign-in and loading pages and in the browser tab, instead of the Zigbee logo. Spacing and text sizes follow the kit. The firmware itself is unchanged.

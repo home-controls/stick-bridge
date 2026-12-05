@@ -1,6 +1,8 @@
 #include "web.h"
 #include "tasks.h"
 
+#include "auth_core.h"
+
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -47,19 +49,19 @@ extern const uint8_t index_gz_end[] asm("_binary_index_html_gz_end");
 
 // Signed-in browsers are remembered in flash (NVS "cfg"/"sessions", cleared by a factory reset), so a
 // reboot or a firmware update doesn't sign anyone out. Only a SHA-256 of each token is stored. A browser
-// stays signed in while it keeps coming back: the cookie lasts a year and is renewed on every visit.
-// Eight browsers at most (the one unused longest makes room); a password change signs everyone out.
+// stays signed in while it keeps coming back: the cookie lasts a year and is renewed on every visit, and the
+// session ends after a year without one (ac_session_check). Eight browsers at most (the one unused longest
+// makes room); a password change signs everyone out.
 #define SESSIONS 8
-#define SESSION_MAX_AGE_S (365 * 24 * 3600)
 typedef struct {
     uint8_t hash[32];
-    int64_t created;   // epoch s when the clock was synced at login, else 0
+    int64_t seen;      // epoch s of the last visit, rewritten once a day (0: signed in before the clock was set)
     uint32_t last_s;   // uptime s of the last use (0 after a reboot: fresh again)
     bool used;
 } session_t;
-typedef struct {  // what is kept in flash
+typedef struct {  // what is kept in flash (until 2.3.1 the time was the login's; now it's the last visit's)
     uint8_t hash[32];
-    int64_t created;
+    int64_t seen;
 } session_rec_t;
 static session_t s_sessions[SESSIONS];
 static SemaphoreHandle_t s_sess_lock;
@@ -79,7 +81,7 @@ static void sessions_save(void) {
     for (int i = 0; i < SESSIONS; i++) {
         if (!s_sessions[i].used) continue;
         memcpy(recs[n].hash, s_sessions[i].hash, 32);
-        recs[n].created = s_sessions[i].created;
+        recs[n].seen = s_sessions[i].seen;
         n++;
     }
     nvs_handle_t h;
@@ -99,7 +101,7 @@ static void sessions_load(void) {
         int n = len / sizeof(session_rec_t);
         for (int i = 0; i < n && i < SESSIONS; i++) {
             memcpy(s_sessions[i].hash, recs[i].hash, 32);
-            s_sessions[i].created = recs[i].created;
+            s_sessions[i].seen = recs[i].seen;
             s_sessions[i].last_s = 0;
             s_sessions[i].used = true;
         }
@@ -124,7 +126,7 @@ static void new_session(char *out) {
         if (s_sessions[i].last_s < s_sessions[slot].last_s) slot = i;
     }
     token_hash(out, s_sessions[slot].hash);
-    s_sessions[slot].created = epoch_now();
+    s_sessions[slot].seen = epoch_now();
     s_sessions[slot].last_s = now;
     s_sessions[slot].used = true;
     sessions_save();
@@ -144,13 +146,17 @@ static bool session_ok(const char *tok, bool drop) {
         uint8_t diff = 0;
         for (int b = 0; b < 32; b++) diff |= s->hash[b] ^ want[b];
         if (diff) continue;
-        if (drop || (epoch && s->created && epoch - s->created > SESSION_MAX_AGE_S)) {
+        ac_session_t age = drop ? AC_SESSION_EXPIRED : ac_session_check(s->seen, epoch);
+        if (age == AC_SESSION_EXPIRED) {
             memset(s, 0, sizeof(*s));
             sessions_save();
             break;
         }
         s->last_s = stats_uptime_s();
-        if (!s->created && epoch) s->created = epoch;  // signed in before the clock synced
+        if (age == AC_SESSION_OK_SAVE) {
+            s->seen = epoch;
+            sessions_save();
+        }
         ok = true;
         break;
     }
@@ -165,21 +171,9 @@ static void drop_all_sessions(void) {
     xSemaphoreGive(s_sess_lock);
 }
 
-// Brute-force brake, per client address: 8 bad passwords in 5 minutes lock that address out for 5 minutes, doubling
-// each time it happens again (up to 2 h). Another host on the LAN can't lock the admin out this way. Only touched
-// from the server's task. Sixteen addresses at most (the one heard from longest ago makes room).
-#define LOGIN_HOSTS 16
-typedef struct {
-    uint8_t ip[16];  // as the server sees it (IPv4 arrives IPv4-mapped)
-    uint32_t window_s, last_s, locked_until_s;
-    uint8_t fails, lockouts;
-    bool used;
-} login_host_t;
-static login_host_t s_login[LOGIN_HOSTS];
-// And a ceiling for everyone together: more than 100 wrong passwords in an hour means someone is rotating addresses
-// (16 slots, IPv6). Then every login waits 15 minutes; signed-in browsers and the API token carry on.
-#define LOGIN_GLOBAL_MAX 100
-static uint32_t s_glob_window_s, s_glob_fails, s_glob_locked_until_s;
+// Brute-force brake, per client address, with a ceiling for everyone together (auth_core.c has the rules). Only
+// touched from the server's task.
+static ac_login_t s_login;
 
 static void peer_ip(httpd_req_t *req, uint8_t out[16]) {
     struct sockaddr_in6 a;
@@ -193,73 +187,37 @@ static void peer_ip(httpd_req_t *req, uint8_t out[16]) {
     if (memcmp(out, V4MAPPED, 12) != 0 && memcmp(out, V4, 12) != 0) memset(out + 8, 0, 8);
 }
 
-static login_host_t *login_host(httpd_req_t *req, bool create) {
+static bool login_locked(httpd_req_t *req) {
     uint8_t ip[16];
     peer_ip(req, ip);
-    login_host_t *oldest = &s_login[0];
-    for (int i = 0; i < LOGIN_HOSTS; i++) {
-        login_host_t *h = &s_login[i];
-        if (h->used && memcmp(h->ip, ip, 16) == 0) return h;
-        if (!h->used || (oldest->used && h->last_s < oldest->last_s)) oldest = h;
-    }
-    if (!create) return NULL;
-    memset(oldest, 0, sizeof(*oldest));
-    memcpy(oldest->ip, ip, 16);
-    oldest->used = true;
-    return oldest;
-}
-
-static bool login_locked(httpd_req_t *req) {
-    uint32_t now = stats_uptime_s();
-    if (now < s_glob_locked_until_s) return true;
-    login_host_t *h = login_host(req, false);
-    return h && now < h->locked_until_s;
+    return ac_login_locked(&s_login, ip, stats_uptime_s());
 }
 
 static void note_login(httpd_req_t *req, bool ok) {
-    uint32_t now = stats_uptime_s();
-    login_host_t *h = login_host(req, !ok);
-    if (!h) return;
-    h->last_s = now;
-    if (ok) {
-        h->fails = 0;
-        h->lockouts = 0;
-        return;
-    }
-    if (now - s_glob_window_s > 3600) {
-        s_glob_window_s = now;
-        s_glob_fails = 0;
-    }
-    if (++s_glob_fails > LOGIN_GLOBAL_MAX && now >= s_glob_locked_until_s) {
-        s_glob_locked_until_s = now + 900;
-        s_glob_fails = 0;
-        stats_event(EV_WARN, "Over %d wrong passwords in an hour from many addresses: all logins wait 15 minutes", LOGIN_GLOBAL_MAX);
-    }
-    if (now - h->window_s > 300) {
-        h->window_s = now;
-        h->fails = 0;
-    }
-    if (++h->fails >= 8) {
-        uint32_t lock_s = 300u << (h->lockouts < 5 ? h->lockouts : 5);
-        if (lock_s > 7200) lock_s = 7200;
-        h->locked_until_s = now + lock_s;
-        h->fails = 0;
-        if (h->lockouts < 255) h->lockouts++;
-        char ip[48] = "?";
+    uint8_t ip[16];
+    peer_ip(req, ip);
+    uint32_t lock_s = 0;
+    ac_note_t n = ac_login_note(&s_login, ip, ok, stats_uptime_s(), &lock_s);
+    if (n == AC_NOTE_ALL_LOCKED) {
+        stats_event(EV_WARN, "Over %d wrong passwords in an hour from many addresses: all logins wait %lu minutes",
+                    AC_GLOBAL_FAILS, (unsigned long)(lock_s / 60));
+    } else if (n == AC_NOTE_HOST_LOCKED) {
+        char addr[48] = "?";
         static const uint8_t V4MAPPED[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff}, V4[12] = {0};
-        if (memcmp(h->ip, V4MAPPED, 12) == 0 || memcmp(h->ip, V4, 12) == 0)
-            inet_ntoa_r(*(struct in_addr *)(h->ip + 12), ip, sizeof(ip));
+        if (memcmp(ip, V4MAPPED, 12) == 0 || memcmp(ip, V4, 12) == 0)
+            inet_ntoa_r(*(struct in_addr *)(ip + 12), addr, sizeof(addr));
         else
-            inet6_ntoa_r(*(struct in6_addr *)h->ip, ip, sizeof(ip));
-        stats_event(EV_WARN, "Too many wrong passwords from %s: it can't log in for %lu minutes", ip, (unsigned long)(lock_s / 60));
+            inet6_ntoa_r(*(struct in6_addr *)ip, addr, sizeof(addr));
+        stats_event(EV_WARN, "Too many wrong passwords from %s: it can't log in for %lu minutes", addr, (unsigned long)(lock_s / 60));
     }
 }
 
-// A good Basic header is remembered (as its SHA-256) for 10 minutes, so a Prometheus scrape or a script doesn't pay
-// the 4000-round PBKDF2 password check on every request. A password change forgets it.
-#define BASIC_CACHE_S 600
+// The last good Basic header is remembered (as its SHA-256) until the password changes, so a Prometheus scrape or a
+// script doesn't pay the 4000-round PBKDF2 password check on every request, and isn't cut off when wrong passwords from
+// elsewhere lock every login (until 2.3.1 it was forgotten after 10 minutes and then had to get past that lock).
 static uint8_t s_basic_hash[32];
-static uint32_t s_basic_until_s, s_basic_gen;
+static uint32_t s_basic_gen;
+static bool s_basic_known;
 
 static bool check_basic(httpd_req_t *req) {
     char hdr[200];
@@ -267,8 +225,7 @@ static bool check_basic(httpd_req_t *req) {
     if (strncmp(hdr, "Basic ", 6) != 0) return false;
     uint8_t hh[32];
     mbedtls_sha256((const unsigned char *)hdr, strlen(hdr), hh, 0);
-    uint32_t now = stats_uptime_s();
-    if (now < s_basic_until_s && s_basic_gen == settings_password_gen() && memcmp(hh, s_basic_hash, 32) == 0) return true;
+    if (s_basic_known && s_basic_gen == settings_password_gen() && memcmp(hh, s_basic_hash, 32) == 0) return true;
     unsigned char dec[150];
     size_t dl = 0;
     if (mbedtls_base64_decode(dec, sizeof(dec) - 1, &dl, (const unsigned char *)hdr + 6, strlen(hdr + 6)) != 0)
@@ -283,7 +240,7 @@ static bool check_basic(httpd_req_t *req) {
     if (ok) {
         memcpy(s_basic_hash, hh, 32);
         s_basic_gen = settings_password_gen();
-        s_basic_until_s = now + BASIC_CACHE_S;
+        s_basic_known = true;
     }
     return ok;
 }
@@ -315,6 +272,15 @@ static bool authed(httpd_req_t *req) { return auth_kind(req) != AUTH_NONE; }
 static bool csrf_ok(httpd_req_t *req) {
     char v[8];
     return httpd_req_get_hdr_value_str(req, "X-Bridge", v, sizeof(v)) == ESP_OK && strcmp(v, "1") == 0;
+}
+
+// Was the bridge opened by a name a public web site can't own (DNS rebinding: auth_core.h)?
+static bool host_ok(httpd_req_t *req, ac_host_mode_t mode) {
+    char host[128];
+    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) return false;
+    bridge_settings_t cfg;
+    settings_get(&cfg);
+    return ac_host_ok(host, cfg.hostname, mode);
 }
 
 // ---------------------------------------------------------------- helpers
@@ -612,23 +578,11 @@ static bool password_ok(const char *pw, char *why, size_t n) {
     return true;
 }
 
-// The first-boot password is the one thing anyone may set without logging in. A web page elsewhere can make a browser
-// on the LAN talk to the bridge under the page's own name (DNS rebinding), so setup only answers to the bridge's IP
-// address or its hostname, and only for the first 30 minutes after a start (unplug and replug it to open it again).
+// The first-boot password is the one thing anyone may set without logging in, so setup only answers to the bridge's IP
+// address or its own hostname (AC_HOST_STRICT; every other request answers to LAN names too, see dispatch), and only
+// for the first 30 minutes after a start (unplug and replug it to open it again).
 #define SETUP_WINDOW_S (30 * 60)
-static bool host_is_ours(httpd_req_t *req) {
-    char host[80], name[40];
-    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) return false;
-    if (host[0] == '[') return true;  // an IPv6 literal
-    char *colon = strchr(host, ':');
-    if (colon) *colon = 0;
-    struct in_addr a;
-    if (inet_aton(host, &a)) return true;  // an IPv4 literal
-    bridge_settings_t cfg;
-    settings_get(&cfg);
-    snprintf(name, sizeof(name), "%s.local", cfg.hostname);
-    return strcasecmp(host, cfg.hostname) == 0 || strcasecmp(host, name) == 0;
-}
+static bool host_is_ours(httpd_req_t *req) { return host_ok(req, AC_HOST_STRICT); }
 
 static esp_err_t h_setup(httpd_req_t *req) {
     if (settings_has_password()) return send_error(req, "409 Conflict", "already set up");
@@ -1472,7 +1426,13 @@ static esp_err_t h_password(httpd_req_t *req) {
     const cJSON *nw = j ? cJSON_GetObjectItem(j, "new") : NULL;
     char why[64];
     esp_err_t res;
-    if (!cJSON_IsString(cur) || !settings_check_password(cur->valuestring)) {
+    // The same brake as the login: a stolen cookie mustn't be a way to guess the password.
+    bool locked = login_locked(req);
+    bool cur_ok = !locked && cJSON_IsString(cur) && settings_check_password(cur->valuestring);
+    if (!locked) note_login(req, cur_ok);
+    if (locked) {
+        res = send_error(req, "429 Too Many Requests", "Too many wrong passwords from this computer: try again later");
+    } else if (!cur_ok) {
         res = send_error(req, "403 Forbidden", "Current password is wrong");
     } else if (!cJSON_IsString(nw) || !password_ok(nw->valuestring, why, sizeof(why))) {
         res = send_error(req, "400 Bad Request", cJSON_IsString(nw) ? why : "new password missing");
@@ -2072,7 +2032,17 @@ static esp_err_t dispatch(httpd_req_t *req) {
     int fd = httpd_req_to_sockfd(req);
     mon_mark(fd, true);
     s_body_read = false;
-    esp_err_t e = ((esp_err_t (*)(httpd_req_t *))req->user_ctx)(req);
+    esp_err_t e;
+    // A page another site rebinds to the bridge's address is the browser's own site to the browser, so it could read the
+    // answers and try passwords (login, Basic) from inside the LAN. Only the API token, which a page can't know, may come
+    // under any name (Zigbee Studio, scripts behind a proxy).
+    if (!host_ok(req, AC_HOST_LAN) && !check_bearer(req)) {
+        httpd_resp_set_status(req, "421 Misdirected Request");
+        httpd_resp_set_type(req, "text/plain");
+        e = httpd_resp_sendstr(req, "Open the bridge by its IP address or its hostname (or <hostname>.local): it doesn't answer to other names.");
+    } else {
+        e = ((esp_err_t (*)(httpd_req_t *))req->user_ctx)(req);
+    }
     mon_mark(fd, false);
     // A body the handler didn't take (refused before reading: no login, too big, wrong host) is read and dropped by the
     // server after this. A real client's is already here and goes at once; a dripped one gets 5 s, then the monitor.

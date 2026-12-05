@@ -155,15 +155,24 @@ const quiet = () => document.visibilityState === "hidden";
 
 async function pollStatus() {
     const s = await api<Status>("/api/status");
+    const prev = status.value;
     bootEpoch.value = (s.epoch || nowS()) - s.uptime;
     status.value = s;
+    // The bridge restarted (watchdog, power) while this tab stayed open: its event ids start again at 1, and
+    // pollEvents would wait for one above the last it saw before showing anything new.
+    if (prev && s.uptime < prev.uptime) {
+        resetEvents();
+        pollEvents().catch(() => undefined);
+    }
 }
 async function pollHistory() {
     history.value = await api<History>("/api/history");
 }
 async function pollHistoryLong() {
-    const n = Math.ceil(RANGES[chartRange.value].secs / 10) + 1;
-    historyLong.value = await api<History>(`/api/history?res=10&n=${n}`);
+    const range = chartRange.value;
+    const n = Math.ceil(RANGES[range].secs / 10) + 1;
+    const h = await api<History>(`/api/history?res=10&n=${n}`);
+    if (chartRange.value === range) historyLong.value = h; // an answer for a range left meanwhile would stick until the next bucket
 }
 async function pollEvents() {
     const r = await api<{events: BridgeEvent[]}>(`/api/events?since=${evSince}`);
@@ -205,11 +214,30 @@ export function resetEvents() {
     events.value = [];
 }
 
-/** setInterval for a page's own polls: skipped while the tab is hidden, like the shared ones. */
+/**
+ * Runs fn unless its last call is still waiting for the bridge: a slow bridge then gets one request per poller, not a
+ * pile of them (the web server has few sockets), and an old answer can't land after a newer one.
+ */
+function oneAtATime(fn: () => Promise<void> | void): () => void {
+    let busy = false;
+    return () => {
+        if (busy) return;
+        busy = true;
+        Promise.resolve()
+            .then(fn)
+            .catch(() => undefined)
+            .finally(() => {
+                busy = false;
+            });
+    };
+}
+
+/** setInterval for a page's own polls: skipped while the tab is hidden or the last one is still out, like the shared ones. */
 export function usePoll(fn: () => Promise<void> | void, ms: number, deps: unknown[] = []) {
     useEffect(() => {
+        const call = oneAtATime(fn);
         const run = () => {
-            if (!quiet()) Promise.resolve(fn()).catch(() => undefined);
+            if (!quiet()) call();
         };
         run();
         const t = setInterval(run, ms);
@@ -222,8 +250,9 @@ export function startPolling() {
     if (started) return;
     started = true;
     const every = (ms: number, fn: () => Promise<void> | void, when: () => boolean = () => true) => {
+        const call = oneAtATime(fn);
         const run = () => {
-            if (auth.value?.authed && !quiet() && when()) Promise.resolve(fn()).catch(() => undefined);
+            if (auth.value?.authed && !quiet() && when()) call();
         };
         run();
         setInterval(run, ms);
@@ -308,21 +337,63 @@ export const rttLastMinute = computed(() => {
     return {avg: n ? s / n : null, max};
 });
 
-/** Wait for the bridge to come back after a reboot, then reload the page. */
-export function awaitReboot(note: string) {
+let rebootWait = false;
+const REBOOT_GIVE_UP_MS = 3 * 60 * 1000;
+
+/**
+ * Wait for the bridge to come back after a reboot, then reload the page. moved is the address it comes back on when
+ * that isn't this page's (a new static IP or hostname, "http://192.168.1.51/"): the page goes there once it answers.
+ * Gives up after 3 minutes and says what to do.
+ */
+export function awaitReboot(note: string, moved?: string) {
+    if (rebootWait) return;
+    rebootWait = true;
     toast(note, "info", 60000);
     const t0 = Date.now();
-    const poll = async () => {
+    const answers = async (url: string, mode: RequestMode) => {
         try {
-            const r = await fetch("/api/state", {cache: "no-store"});
-            if (r.ok && Date.now() - t0 > 4000) {
-                location.reload();
-                return;
-            }
+            const r = await fetch(url, {cache: "no-store", mode, signal: AbortSignal.timeout(3000)});
+            return mode === "no-cors" || r.ok; // another address's answer can't be read, only that it came
         } catch {
-            /* still down */
+            return false; // still down
+        }
+    };
+    const poll = async () => {
+        const up = Date.now() - t0 > 4000; // the reboot itself takes a moment: an answer before it is the old firmware
+        if (up && (await answers("/api/state", "same-origin"))) {
+            location.reload();
+            return;
+        }
+        if (up && moved && (await answers(`${moved}api/state`, "no-cors"))) {
+            location.href = moved;
+            return;
+        }
+        if (Date.now() - t0 > REBOOT_GIVE_UP_MS) {
+            rebootWait = false;
+            toast(
+                moved
+                    ? `The bridge hasn't answered for 3 minutes. Try ${moved}, or check its power and network cable.`
+                    : "The bridge hasn't answered for 3 minutes. Check its power and network cable, then reload this page.",
+                "error",
+                10 * 60 * 1000,
+            );
+            return;
         }
         setTimeout(poll, 1500);
     };
     setTimeout(poll, 3000);
+}
+
+/** Where a reboot will bring the bridge up, when its saved network settings move it off this page's address. */
+export function movedTo(): string | undefined {
+    const c = config.value;
+    if (!c) return undefined;
+    const here = location.hostname.toLowerCase();
+    const isIp = /^\d+\.\d+\.\d+\.\d+$/.test(here);
+    if (isIp && c.mode === "static" && c.ip && c.ip !== here) return `http://${c.ip}/`;
+    // Opened by its own name (name.local, or a bare name from the router): a new hostname is where it comes back.
+    const name = c.hostname?.toLowerCase();
+    if (!isIp && name && here.endsWith(".local") && here !== `${name}.local`) return `http://${name}.local/`;
+    if (!isIp && name && !here.includes(".") && here !== "localhost" && here !== name) return `http://${name}/`;
+    return undefined;
 }

@@ -61,8 +61,9 @@ in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - **Changelog:** a change users will notice gets a line in `CHANGELOG.md` under the next version. The
   maintainer bumps `version.txt` when cutting a release ([docs/RELEASING.md](docs/RELEASING.md)). Each
   version's notes stay under 500 bytes, because the bridge shows them before installing.
-- **Hardware you tested on:** say which board, sticks and firmware versions. Only the CP2102N + Silicon
-  Labs path is tested on real hardware by the maintainer; reports for other sticks are especially useful.
+- **Hardware you tested on:** say which board, sticks and firmware versions. Only the SONOFF Dongle
+  Plus MG24 (CP2102N, Silicon Labs) and the SONOFF ZBDongle-P (TI) are tested on real hardware by the maintainer;
+  reports for other sticks are especially useful.
 
 ## Licence
 

@@ -791,7 +791,7 @@ MODELS = [
         "rtscts_wired": False,
         "bootloader_entry": "deCONZ bootloader command",
         "flashable": False,
-        "note": "deCONZ firmware (.GCF); flashing not supported here yet",
+        "note": "deCONZ firmware (.GCF)",
     },
 ]
 

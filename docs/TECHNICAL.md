@@ -19,8 +19,8 @@ Sonoff Dongle Plus MG24 ─USB─▶ ESP32-P4 (J3, USB host) ─TCP 6638─▶ Z
 ```
 
 Out of the box the bridge takes an address by DHCP (hostname `zigbee-eth-bridge`, also on mDNS as
-`zigbee-eth-bridge.local`) and lets any host connect; on its page set a static IP and the one host
-Zigbee2MQTT runs on. Zigbee2MQTT then uses (with your bridge's address):
+`zigbee-eth-bridge.local`). Radio 1 takes connections from any host until you set its allowed host (each new radio
+starts with radio 1's); on its page set a static IP and the one host Zigbee2MQTT runs on. Zigbee2MQTT then uses (with your bridge's address):
 `serial: { port: tcp://192.168.1.50:6638, adapter: ember, baudrate: 115200, rtscts: false }`.
 
 ## Hardware
@@ -46,7 +46,8 @@ Zigbee2MQTT runs on. Zigbee2MQTT then uses (with your bridge's address):
   Events, Settings, System (firmware upload, log storage, live + stored log).
 - **First boot:** no password exists; the page asks for one. **Factory reset:** power the board on
   5 times in a row, each time for under 10 s (PoE: unplug and replug), or System → Factory reset.
-- Settings in NVS: static IP or DHCP, hostname, allowed Z2M host (IP/CIDR, live), TCP port, baud (reboot).
+- Settings in NVS: static IP or DHCP and hostname (after a reboot); each radio's allowed host (IP/CIDR), TCP port,
+  baud, role and name (at once, see [Live settings](#radios-several-sticks-behind-a-hub-20)).
 - Firmware updates from the page: image checked (chip, project name), boots on trial, kept after 30 s,
   otherwise the bootloader rolls back.
 - **Stored log**: every log line with its UTC time, kept in flash through reboots and power cuts (months of
@@ -60,8 +61,17 @@ Auth: browser session cookie or Basic (both need `X-Bridge: 1` on changes), `Aut
 Settings → API access; shown once), or Basic `admin:<password>`. The token can read everything, reboot, reset the
 counters, check for updates and set radio 1's allowed host (`POST /api/config {"allow": "..."}`: one address or a range of /8 or narrower, never anyone). Everything
 else that changes the bridge (other settings, installing firmware, flashing sticks, the password, the token) needs the
-dashboard or Basic. mDNS: `zigbee-eth-bridge.local`, service `_zbbridge._tcp`
+dashboard or Basic: "session only" in the table below means a signed-in browser or Basic, never the token. mDNS:
+`zigbee-eth-bridge.local`, service `_zbbridge._tcp`
 (TXT `api=zbbridge/1`, `zigbee_port`, `version`).
+
+**Names the bridge answers to (2.3.2).** Its IP address, its hostname, `<hostname>.local`, any single-label name and
+names under `.local`, `.lan`, `.home`, `.home.arpa`, `.internal` and `.localdomain` (`auth_core.c`). Any other name gets
+`421 Misdirected Request`, so a page on another site whose name was pointed at the bridge's address (DNS rebinding)
+can't use the dashboard or try passwords through a browser on the LAN. Requests with the API token answer under any
+name (Zigbee Studio, scripts behind a proxy). First-boot setup is stricter: the IP address or the bridge's own name only.
+**Sessions:** a signed-in browser stays signed in while it keeps coming back, and a year without a visit signs it out.
+Wrong passwords count the same at the login, in Basic auth and when changing the password.
 
 | Method | Path | |
 | --- | --- | --- |

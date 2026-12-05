@@ -15,7 +15,7 @@ import {Overview} from "./pages/Overview";
 import {radioProblem, radioState, stickName} from "./pages/radios";
 import {Settings} from "./pages/Settings";
 import {System} from "./pages/System";
-import {auth, awaitReboot, post, ROLE_CLIENT, reachable, rebootNeeded, refreshAll, setRadioPick, startPolling, status, toast} from "./store";
+import {auth, awaitReboot, movedTo, post, ROLE_CLIENT, reachable, rebootNeeded, refreshAll, setRadioPick, startPolling, status, toast} from "./store";
 
 const NAV = [
     {id: "overview", label: "Overview", icon: "health"},
@@ -39,7 +39,7 @@ export async function rebootNow() {
         return;
     try {
         await post("/api/reboot");
-        awaitReboot("Rebooting…");
+        awaitReboot("Rebooting…", movedTo());
     } catch (e: any) {
         toast(e.message, "error");
     }
