@@ -216,9 +216,10 @@ static bool on_rx(const uint8_t *data, size_t len, void *arg) {
         xStreamBufferSend(s_claim_rx, data, len, 0);
         return true;
     }
-    // XON/XOFF stay in the stream (Zigbee2MQTT's ASH layer reads them too); they also gate radio 1's writes. Radios
-    // 2 and 3 don't hold on XOFF, and 0x13 is ordinary data in the Z-Wave Serial API: no scan there.
-    if (d->idx == 0 && d->scan_xoff && (memchr(data, TP_XOFF, len) || memchr(data, TP_XON, len))) {
+    // XON/XOFF stay in the stream (the client's ASH or Spinel layer reads them too); they also gate this radio's writes.
+    // Only where the protocol uses them (scan_xoff): 0x13 is ordinary data in ZNP and the Z-Wave Serial API. Until 2.3.1
+    // only radio 1 held on XOFF, so a ZHA coordinator on radios 2-4 could be overrun in a burst.
+    if (d->scan_xoff && (memchr(data, TP_XOFF, len) || memchr(data, TP_XON, len))) {
         portENTER_CRITICAL(&d->tp_mux);
         bool changed = tp_rx(&d->tp, data, len, esp_timer_get_time());
         bool xoff = d->tp.xoff;
@@ -1154,8 +1155,9 @@ void dongle_start(bool fs_only) {
         portMUX_INITIALIZE(&d->tp_mux);
         xEventGroupSetBits(d->flow_ev, FLOW_XON);
         d->info.model = dongle_match(0, 0, NULL, NULL, false);  // "unsupported" until something enumerates
-        // Radios 2 and 3 never hold writes on 0x13: in the Z-Wave Serial API it is FUNC_ID_ZW_SEND_DATA, not XOFF.
-        const tp_cfg_t tp_cfg = {.baud = d->baud, .chunk = TP_CHUNK_MAX, .gap_us = 300, .xoff_honor = i == 0, .xoff_max_us = 20000};
+        // Every radio holds writes on XOFF, but only sees one where its protocol has them (scan_xoff, in on_rx): in the
+        // Z-Wave Serial API 0x13 is FUNC_ID_ZW_SEND_DATA. Radio 1's pacing and XOFF follow its settings (dongle_set_flow).
+        const tp_cfg_t tp_cfg = {.baud = d->baud, .chunk = TP_CHUNK_MAX, .gap_us = 300, .xoff_honor = true, .xoff_max_us = 20000};
         tp_init(&d->tp, &tp_cfg);
     }
 

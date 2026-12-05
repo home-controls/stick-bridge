@@ -310,18 +310,32 @@ static void client_to_stick(link_t *l, uint8_t *buf, size_t cap) {
         return;
     }
     observe(l, DIR_HOST, buf, n, esp_timer_get_time());
+    // A write that timed out partway (the stick held XOFF or CTS, or a settings change held the line) gets its rest
+    // written, not dropped: a frame cut short only recovers on the protocol's own timeout (ZNP, Z-Wave), if at all. dx_write
+    // turns a stalled CTS handshake off, so the next try normally goes through. Meanwhile the client's bytes wait in
+    // TCP. A stick that still takes nothing loses its client: a clean reconnect beats a stream with a hole in it.
     size_t sent = 0;
-    esp_err_t e = dx_write(l->d, buf, n, 1000, &sent);
+    esp_err_t e = ESP_OK;
+    int timeouts = 0;
+    while (sent < (size_t)n) {
+        size_t got = 0;
+        e = dx_write(l->d, buf + sent, n - sent, 1000, &got);
+        sent += got;
+        if (e != ESP_ERR_TIMEOUT || ++timeouts == 3) break;  // done, or the stick is gone or being flashed (the loop drops the client)
+        watchdog_feed();  // up to 2 s a try; the task watchdog allows 10
+    }
     stats_lock();
     radio_stats_t *rs = &g_radio[l->idx];
     rs->bytes_out += sent;  // what reached the stick, also when a write timed out partway
     rs->acc_out += sent;
-    if (e != ESP_OK) {
+    if (e != ESP_OK || timeouts) {
         rs->tx_errors++;
         if (l->idx == 0) g_stats.dongle_tx_errors++;
     }
     stats_unlock();
     if (e != ESP_OK) ESP_LOGW(TAG, "Radio %d: write to stick failed: %s", l->idx + 1, esp_err_to_name(e));
+    else if (timeouts) ESP_LOGW(TAG, "Radio %d: a write to the stick timed out %d time(s), then went through", l->idx + 1, timeouts);
+    if (e == ESP_ERR_TIMEOUT) drop_client(l, "the stick stopped taking data");
 }
 
 // Listens on the radio's port (following its settings), accepts clients and moves client -> stick, one task per

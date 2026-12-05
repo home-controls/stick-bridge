@@ -225,7 +225,7 @@ function Updates() {
                         )}
                         <p style={{marginTop: 0}}>
                             The bridge downloads it from git ({bytes(u.size)}), checks its size, MD5 and SHA-256 against the release, reads it back from flash,
-                            and only then switches to it. every radio's client (Zigbee2MQTT and the others) loses its stick for about 10 seconds while it
+                            and only then switches to it. Every radio's client (Zigbee2MQTT and the others) loses its stick for about 10 seconds while it
                             restarts; if the new firmware doesn't start, the bridge goes back to {u.current} by itself.
                         </p>
                         {u.notes && (

@@ -82,11 +82,11 @@ static const dongle_model_t MODELS[] = {
      false, RST_NONE, "easyiot_zb-gw04-1v2", U},
     // ---------------------------------------------------------------- dresden elektronik / ZiGate (FTDI, native)
     {"conbee_3", "ConBee III", 0x0403, 0x6015, NULL, "*conbee*", "EFR32MG21", FAM_DECONZ, PROTO_DECONZ, 115200, false,
-     RST_DECONZ, "ConBeeIII", "deCONZ firmware (.GCF); flashing not supported here yet"},
+     RST_DECONZ, "ConBeeIII", "deCONZ firmware (.GCF)"},
     {"zigate_v2", "ZiGate+ V2", 0x0403, 0x6015, NULL, "*zigate*", "JN5189", FAM_NXP, PROTO_ZIGATE, 115200, false, RST_NONE,
      NULL, "Unmaintained in Zigbee2MQTT"},
     {"conbee_2", "ConBee II", 0x1CF1, 0x0030, NULL, NULL, "ATSAMR21", FAM_DECONZ, PROTO_DECONZ, 115200, false, RST_DECONZ,
-     "ConBeeII", "deCONZ firmware (.GCF); flashing not supported here yet"},
+     "ConBeeII", "deCONZ firmware (.GCF)"},
     // ---------------------------------------------------------------- Nordic / Espressif (native USB)
     {"nrf52840_dfu", "nRF52840 in its DFU bootloader", 0x1915, 0x521F, NULL, NULL, "nRF52840", FAM_NORDIC, PROTO_UNKNOWN,
      115200, false, RST_NRF_DFU, NULL, "In the bootloader: reset it to run its firmware"},

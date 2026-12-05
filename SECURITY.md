@@ -30,10 +30,17 @@ replaced afterwards.
 - **The first-boot password** can only be set with the bridge opened by an IP address or by its own hostname
   (`<hostname>` or `<hostname>.local`, so another site's name pointed at it is refused), and only in the first
   30 minutes after it starts.
-- **Wrong passwords** lock out the address they come from (5 minutes, doubling up to 2 hours), not everyone; over 100
-  in an hour from many addresses make every login wait 15 minutes (signed-in browsers carry on).
+- **Other sites' names:** the dashboard only answers when it is opened by its IP address, its own name or a name only a
+  local network hands out (`.local`, `.lan`, `.home.arpa` and the like), so a web page elsewhere can't reach it through
+  your browser by pointing its own name at the bridge (DNS rebinding). Behind a reverse proxy with a public name, use
+  the API token or the bridge's address.
+- **Wrong passwords** lock out the address they come from (5 minutes, doubling up to 2 hours), not everyone, whether at the
+  login, in Basic auth or when changing the password; a locked address keeps its lock however many others try. Over 100
+  in an hour from many addresses make every login wait 15 minutes (signed-in browsers, the token and a script whose
+  Basic password already worked carry on).
 - **The API token** (for Zigbee Studio) can read everything, reboot, reset counters, check for updates and set
   radio 1's allowed host to one address or a range of /8 or narrower. It can't install firmware, flash sticks,
-  change other settings, the password or itself.
+  change other settings, the password or itself. Because it can point radio 1's allowed host at any machine, whoever
+  has the token can take over the Zigbee stick and read its network key: keep it as safe as the password.
 - **Updates** come over HTTPS with a SHA-256 and MD5 from the release's manifest, are read back before use, and roll
   back if the new firmware doesn't start. They aren't signed yet.
