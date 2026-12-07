@@ -4,7 +4,7 @@ Each version's notes are what the bridge shows before installing it, so keep the
 
 ## 2.3.2
 
-Security fixes (advisory GHSA-pj8g-6jrj-83gv): the dashboard only answers to the bridge's address and local names, so another site can't reach it through your browser; changing the password counts wrong tries like the login; a locked-out address stays locked. Browsers stay signed in while used. Bytes to a stick that paused are no longer dropped, ZHA sticks on radios 2-4 get XON/XOFF, and the dashboard follows a restart or a new address. Please update.
+Security fixes (GHSA-pj8g-6jrj-83gv): the dashboard only answers to the bridge's address and local names; password changes count wrong tries; a locked-out address stays locked. A stick no longer read after a USB error, which left its radio deaf until a reboot, is reopened by itself (then J3 is power-cycled if needed). Bytes to a paused stick are no longer dropped; ZHA sticks on radios 2-4 get XON/XOFF. Please update.
 
 ## 2.3.1
 

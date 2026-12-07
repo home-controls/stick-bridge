@@ -328,6 +328,12 @@ each boot (number, firmware, reset reason), "Clock set", lines lost if the write
 - **Memory**: free heap under 24 KB (or no 8 KB block) for 30 s restarts cleanly.
 - **Network**: no Zigbee2MQTT connected, link up, and neither the Z2M host (when it's a single address) nor
   the gateway answers a ping for 10 minutes: restart. Never while Zigbee2MQTT is connected.
+- **Sticks** (2.3.2, `stickwd_core.c`): a failed USB transfer makes the CDC driver stop reading that stick (it
+  doesn't submit the transfer again), so its radio went deaf until a reboot. Now a USB error gets the stick reopened
+  at once, and so does a stick that answered before but has been written to for 30 s without a reply. If that didn't
+  help, the next one power-cycles J3, then the bridge restarts. A stick that never answered since it was plugged in
+  (the wrong baud, say) only gets the reopen, never a step that disturbs the other radios. Each step is in the event
+  log; anything the stick sends ends it.
 - The reason survives the reboot (RTC memory): event log "Restarted by the watchdog: ...", `sys.watchdog` in
   `/api/status`, System page, and Zigbee Studio's adapter card.
 
@@ -344,6 +350,7 @@ each boot (number, firmware, reset reason), "Clock set", lines lost if the write
 | Stored log format (host) | `python test/host/test_logstore.py`: `logstore_core.c` built in WSL with ASan/UBSan on a simulated NOR flash (erase = 0xFF, writes only clear bits, overwrites reported): blank and garbage areas, wrapping with remounts, 400 rounds of power cuts mid-write and mid-erase, clear + floor, a reader lapped by the writer; stamps against Python's UTC dates |
 | USB serial, dongle list, protocol detection (host) | `python test/host/test_usbser.py`: chip by VID:PID, CH340/FTDI baud divisors against Linux values, FTDI status stripping, catalogue matches for real USB strings, detection of ASH/ZNP/deCONZ/ZiGate/Spinel/Z-Wave frames and not of noise |
 | Radios (host) | `python test/host/test_radio.py`: `radio_core.c` built in WSL with ASan/UBSan: which radio a stick lands on (J3 alone, a hub added, every boot order, replug on another port, sticks without serials, duplicate serials, disabled radios, Forget), per-radio settings checks, the full-speed re-force rate limit; then a mutation check (each rule broken in a copy must fail the scenarios) |
+| Stick watchdog (host) | `python test/host/test_stickwd.py`: `stickwd_core.c` built in WSL with ASan/UBSan: a USB error reopens the stick, a power cycle and a restart only when the last step didn't help (never twice in one burst), silence from a stick that answered before, nothing for a stick that never answered or nobody writes to, the retry wait; then each rule broken on purpose must fail |
 | Radios dashboard (PC) | `MOCK_RADIOS=3 python tools/mock_bridge.py 18302` + `BRIDGE=http://127.0.0.1:18302 npm run dev` in `web/`: hub with three radios, a refused stick, Forget, per-radio settings |
 | Firmware catalogue (host) | `python test/host/test_fwcat.py [releases.json ...]`: file-name parser, version compare, variant scoring, and the streaming scanner on real GitHub API answers in random-sized pieces (every asset's name, size, SHA-256 and URL vs Python's json) |
 | Unzip (host) | `python test/host/test_unzip.py [release.zip]`: streaming single-file zip with zlib as the inflater on a real Koenkk release, byte-for-byte; damage/CRC/truncation/encryption refused (the device's tinfl adapter is exercised by uploading a Koenkk zip to the bridge) |
