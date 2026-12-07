@@ -5,6 +5,7 @@
 //   - memory: free heap critically low for 30 s -> restart
 //   - network: no Zigbee2MQTT connected and neither the Z2M host nor the gateway answering a ping
 //     for 10 minutes -> restart (never while Zigbee2MQTT is connected: that proves the path works)
+//   - sticks (dongle.c, stickwd_core.c): a stick no longer being read -> reopen it, then power-cycle J3, then restart
 // A watchdog restart keeps its reason across the reboot (RTC memory) for the dashboard.
 
 void watchdog_start(void);

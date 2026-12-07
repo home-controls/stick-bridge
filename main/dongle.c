@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "bridge.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
@@ -14,6 +15,7 @@
 #include "sdkconfig.h"
 #include "settings.h"
 #include "stats.h"
+#include "stickwd_core.h"
 #include "txpace_core.h"
 #include "usb/cdc_acm_host.h"
 #include "usb/usb_host.h"
@@ -63,6 +65,11 @@ struct dongle {
     volatile bool hw_pref;  // what the settings ask for
     volatile bool scan_xoff;  // 0x11/0x13 are flow control here (EZSP/ASH, Spinel), not data (ZNP, Z-Wave, ...)
     uint8_t ftdi_buf[64];
+
+    // Is the stick still being read (stickwd_core.c)? Fed by the USB driver task (bytes in, errors), the radio's
+    // receive task (bytes out) and checked by the dongle task, so guarded by sw_mux.
+    sw_t sw;
+    portMUX_TYPE sw_mux;
 };
 
 static dongle_t s_d[RADIO_MAX];
@@ -90,6 +97,7 @@ static uint8_t s_seen[128];
 #define NOTIFY_GONE BIT1
 #define NOTIFY_REFORCE BIT2
 #define NOTIFY_SET_UP BIT3
+#define NOTIFY_USB_ERR BIT4
 
 // The dongle task is on the task watchdog: waiting for a lock another task holds across a slow USB control transfer
 // (up to 5 s each, two in a row on a stick that stopped answering) feeds it meanwhile instead of restarting the bridge.
@@ -216,6 +224,11 @@ static bool on_rx(const uint8_t *data, size_t len, void *arg) {
         xStreamBufferSend(s_claim_rx, data, len, 0);
         return true;
     }
+    if (len) {
+        portENTER_CRITICAL(&d->sw_mux);
+        sw_rx(&d->sw);  // it's being read
+        portEXIT_CRITICAL(&d->sw_mux);
+    }
     // XON/XOFF stay in the stream (the client's ASH or Spinel layer reads them too); they also gate this radio's writes.
     // Only where the protocol uses them (scan_xoff): 0x13 is ordinary data in ZNP and the Z-Wave Serial API. Until 2.3.1
     // only radio 1 held on XOFF, so a ZHA coordinator on radios 2-4 could be overrun in a burst.
@@ -248,7 +261,14 @@ static void on_event(const cdc_acm_host_dev_event_data_t *event, void *ctx) {
             xTaskNotify(s_task, NOTIFY_GONE, eSetBits);
             break;
         case CDC_ACM_HOST_ERROR:
+            // A transfer failed, and the CDC driver doesn't submit that endpoint's transfer again: on the data endpoint
+            // nothing the stick sends is read from now on. The dongle task reopens the stick (stick_watchdog). Up to 2.3.1
+            // this was only logged, and the radio sat there deaf until the bridge was rebooted.
             ESP_LOGW(TAG, "Radio %d: USB error %d", d->idx + 1, event->data.error);
+            portENTER_CRITICAL(&d->sw_mux);
+            sw_usb_error(&d->sw);
+            portEXIT_CRITICAL(&d->sw_mux);
+            if (s_task) xTaskNotify(s_task, NOTIFY_USB_ERR, eSetBits);
             break;
         default:
             break;
@@ -415,6 +435,13 @@ static void identify(usb_device_handle_t usb_dev) {
     d->have_target = true;
     if (how == RA_NEW) d->adopt_pending = true;
     else if (how == RA_REPLACED) d->bind_pending = true;
+    // Another stick (or one coming back from its bootloader) has to answer before silence counts against it. The radio's
+    // own stick returning, after an unplug or a USB power cycle, keeps what was known about it.
+    if (how == RA_NEW || how == RA_REPLACED || how == RA_OK) {
+        portENTER_CRITICAL(&d->sw_mux);
+        sw_init(&d->sw);
+        portEXIT_CRITICAL(&d->sw_mux);
+    }
     s_seen[addr] = SEEN_HELD;
     if (how != RA_NEW) settings_radio_present(r, true);  // a new stick's radio shows once adopt() has set it up
     s_bus_change_us = esp_timer_get_time();
@@ -592,6 +619,9 @@ static void try_open(dongle_t *d) {
 static void close_dongle(dongle_t *d, bool may_free) {
     d->ready = false;
     d->gone = false;
+    portENTER_CRITICAL(&d->sw_mux);
+    sw_closed(&d->sw);  // an error the port reported on its way out doesn't count once the stick is back
+    portEXIT_CRITICAL(&d->sw_mux);
     lock_fed(s_assign_lock);
     if (d->have_target) s_seen[d->info.usb_addr] = SEEN_NONE;
     bool was = d->have_target;
@@ -685,6 +715,31 @@ static void adopt(dongle_t *d) {
                 settings_radio_port(d->idx), (unsigned long)baud);
 }
 
+// Powers J3 off and on: the hub and every stick behind it leave and enumerate again (each radio keeps its stick).
+// force_fs sets the full-speed-only bit before each power-on. False when the port didn't power on again.
+static bool cycle_j3(bool force_fs) {
+    usb_host_lib_set_root_port_power(false);
+    vTaskDelay(pdMS_TO_TICKS(200));
+    // Every stick behind the hub just left. This task is the one that closes them, so do it now: the port can only
+    // power on again once the USB library has freed every device and recovered the port.
+    for (int i = 0; i < RADIO_MAX; i++) {
+        if (s_d[i].have_target || s_d[i].port.h) close_dongle(&s_d[i], false);  // they come straight back
+        portENTER_CRITICAL(&s_d[i].sw_mux);
+        sw_closed(&s_d[i].sw);  // what the old ports reported on the way down doesn't count
+        portEXIT_CRITICAL(&s_d[i].sw_mux);
+    }
+    for (int a = 0; a < 128; a++)
+        if (s_seen[a] == SEEN_HUB) s_seen[a] = SEEN_NONE;  // the hub comes back: check its speed again
+    for (int attempt = 0; attempt < 40; attempt++) {  // up to ~10 s
+        if (force_fs) force_full_speed();  // right before each power-on: a recovery in between resets the core
+        esp_err_t e = usb_host_lib_set_root_port_power(true);
+        if (e == ESP_OK) return true;
+        watchdog_feed();
+        vTaskDelay(pdMS_TO_TICKS(250));
+    }
+    return false;
+}
+
 static void reforce_full_speed(void) {
     // Power-cycle the root port with the bit set: the hub (and everything behind it) enumerates again at full speed.
     ESP_LOGW(TAG, "Re-forcing full speed on J3");
@@ -692,22 +747,83 @@ static void reforce_full_speed(void) {
     s_usb.fs_forced = false;  // a core reset may have cleared it; set again below
     s_usb.reforces++;
     portEXIT_CRITICAL(&s_usb_mux);
-    usb_host_lib_set_root_port_power(false);
-    vTaskDelay(pdMS_TO_TICKS(200));
-    // Every stick behind the hub just left. This task is the one that closes them, so do it now: the port can only
-    // power on again once the USB library has freed every device and recovered the port.
-    for (int i = 0; i < RADIO_MAX; i++)
-        if (s_d[i].have_target || s_d[i].port.h) close_dongle(&s_d[i], false);  // they come straight back
-    for (int a = 0; a < 128; a++)
-        if (s_seen[a] == SEEN_HUB) s_seen[a] = SEEN_NONE;  // the hub comes back: check its speed again
-    for (int attempt = 0; attempt < 40; attempt++) {  // up to ~10 s
-        force_full_speed();  // right before each power-on: a recovery in between resets the core
-        esp_err_t e = usb_host_lib_set_root_port_power(true);
-        if (e == ESP_OK) return;
-        watchdog_feed();
-        vTaskDelay(pdMS_TO_TICKS(250));
+    if (!cycle_j3(true)) stats_event(EV_ERROR, "J3 didn't power on again after re-forcing full speed: reboot the bridge");
+}
+
+// The stick stays put, but its port is closed and opened again, so the CDC driver reads it afresh. Its client is
+// dropped as well: it starts its protocol over instead of waiting on frames lost meanwhile.
+static void reopen_dongle(dongle_t *d) {
+    bridge_kick_radio(d->idx, "the stick's USB link was reset");
+    if (d->port.h != NULL) {
+        d->ready = false;
+        lock_fed(d->tx_lock);
+        lock_fed(d->mon_lock);
+        us_close(&d->port);
+        d->hw_flow = false;
+        xSemaphoreGive(d->mon_lock);
+        xSemaphoreGive(d->tx_lock);
+        portENTER_CRITICAL(&d->tp_mux);
+        d->line.known = false;
+        d->line.hw_flow = false;
+        portEXIT_CRITICAL(&d->tp_mux);
+        stats_lock();
+        if (d->idx == 0) {
+            g_stats.dongle_open = false;
+            g_stats.dongle_detach++;
+        }
+        g_radio[d->idx].open = false;
+        g_radio[d->idx].detach++;
+        stats_unlock();
     }
-    stats_event(EV_ERROR, "J3 didn't power on again after re-forcing full speed: reboot the bridge");
+    portENTER_CRITICAL(&d->sw_mux);
+    sw_closed(&d->sw);
+    portEXIT_CRITICAL(&d->sw_mux);
+    try_open(d);  // and if that fails, the dongle task keeps trying (an unplugged stick is freed by scan_bus)
+}
+
+// Sticks that stopped being read (stickwd_core.c): reopen them, power-cycle J3 when a reopen didn't help, restart the
+// bridge when that didn't either. Not while a stick is being flashed or J3 is being re-forced to full speed.
+static void stick_watchdog(void) {
+    if (s_reforce_pending) return;
+    for (int i = 0; i < RADIO_MAX; i++)
+        if (s_d[i].claimed) return;
+    int64_t now = esp_timer_get_time();
+    sw_action_t act[RADIO_MAX], worst = SW_NONE;
+    bool after_error[RADIO_MAX];
+    for (int i = 0; i < RADIO_MAX; i++) {
+        dongle_t *d = &s_d[i];
+        act[i] = SW_NONE;
+        after_error[i] = false;
+        if (!d->have_target) continue;
+        portENTER_CRITICAL(&d->sw_mux);
+        after_error[i] = d->sw.err_pending;
+        act[i] = sw_check(&d->sw, now);
+        portEXIT_CRITICAL(&d->sw_mux);
+        if (act[i] > worst) worst = act[i];
+    }
+    if (worst == SW_NONE) return;
+    for (int i = 0; i < RADIO_MAX; i++) {
+        if (act[i] == SW_NONE) continue;
+        const char *why = after_error[i] ? "isn't being read after a USB error" : "hasn't answered for 30 s";
+        if (act[i] == SW_REOPEN) stats_event(EV_WARN, "Radio %d: the stick %s: reopening it", i + 1, why);
+        else if (act[i] == SW_POWER_CYCLE)
+            stats_event(EV_ERROR, "Radio %d: the stick still %s after reopening it: power-cycling J3 (every stick restarts)", i + 1, why);
+        else stats_event(EV_ERROR, "Radio %d: the stick still %s after a USB power cycle: restarting the bridge", i + 1, why);
+    }
+    if (worst == SW_REBOOT) {
+        int r = 0;
+        while (r < RADIO_MAX - 1 && act[r] != SW_REBOOT) r++;
+        char why[96];
+        snprintf(why, sizeof(why), "radio %d's stick stayed stuck after a reopen and a USB power cycle", r + 1);
+        watchdog_restart(why);
+    }
+    if (worst == SW_POWER_CYCLE) {
+        ESP_LOGW(TAG, "Power-cycling J3: a stick stayed stuck after reopening it");
+        if (!cycle_j3(s_fs_only)) stats_event(EV_ERROR, "J3 didn't power on again after the power cycle: reboot the bridge");
+        return;  // every stick comes back and opens; a reopen asked for meanwhile is covered
+    }
+    for (int i = 0; i < RADIO_MAX; i++)
+        if (act[i] == SW_REOPEN) reopen_dongle(&s_d[i]);
 }
 
 static void dongle_task(void *arg) {
@@ -746,6 +862,7 @@ static void dongle_task(void *arg) {
             }
             if (d->port.h == NULL) try_open(d);
         }
+        stick_watchdog();  // every ~2 s, and at once on a USB error (NOTIFY_USB_ERR)
         // Every ~10 s (and on attach/detach): look at the bus.
         if (++loops % 5 == 0 || (bits & (NOTIFY_NEW_DEV | NOTIFY_GONE))) scan_bus();
         // Once the hub and its sticks have enumerated: 20 s up, 10 s without a stick coming or going, no re-force or
@@ -894,6 +1011,11 @@ esp_err_t dx_write(dongle_t *d, const uint8_t *data, size_t len, uint32_t timeou
     d->tp.last_sent = 0;
     int rc = d->port.h ? tp_write(&d->tp, &io, data, len, timeout_ms) : TP_ERR_WRITE;
     if (sent) *sent = d->tp.last_sent;
+    if (d->tp.last_sent) {
+        portENTER_CRITICAL(&d->sw_mux);
+        sw_tx(&d->sw, esp_timer_get_time());  // now it owes an answer
+        portEXIT_CRITICAL(&d->sw_mux);
+    }
     bool stalled = rc == TP_ERR_TIMEOUT && d->hw_flow && d->port.h;
     if (stalled) {
         // The radio held CTS off long enough to time a write out: never leave the link stuck on that.
@@ -1013,7 +1135,12 @@ esp_err_t dx_set_link_baud(dongle_t *d, uint32_t baud) {
         d->tp.cfg.baud = baud;  // pacing times chunks against the line
     }
     xSemaphoreGive(d->tx_lock);
-    if (e == ESP_OK) ESP_LOGI(TAG, "Radio %d: baud now %lu", d->idx + 1, (unsigned long)baud);
+    if (e == ESP_OK) {
+        ESP_LOGI(TAG, "Radio %d: baud now %lu", d->idx + 1, (unsigned long)baud);
+        portENTER_CRITICAL(&d->sw_mux);
+        sw_init(&d->sw);  // at a new baud it has to answer again before its silence counts
+        portEXIT_CRITICAL(&d->sw_mux);
+    }
     return e;
 }
 
@@ -1126,6 +1253,9 @@ void dongle_release(void) {
     dongle_set_baud(d->baud);
     dongle_set_lines(true, true);
     if (d->rx) xStreamBufferReset(d->rx);
+    portENTER_CRITICAL(&d->sw_mux);
+    sw_init(&d->sw);  // it may run other firmware now
+    portEXIT_CRITICAL(&d->sw_mux);
     d->claimed = false;
     if (d->hw_pref) {
         char err[96];
@@ -1153,6 +1283,8 @@ void dongle_start(bool fs_only) {
         d->flow_ev = xEventGroupCreate();
         portMUX_INITIALIZE(&d->id_mux);
         portMUX_INITIALIZE(&d->tp_mux);
+        portMUX_INITIALIZE(&d->sw_mux);
+        sw_init(&d->sw);
         xEventGroupSetBits(d->flow_ev, FLOW_XON);
         d->info.model = dongle_match(0, 0, NULL, NULL, false);  // "unsupported" until something enumerates
         // Every radio holds writes on XOFF, but only sees one where its protocol has them (scan_xoff, in on_rx): in the
