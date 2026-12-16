@@ -82,6 +82,9 @@ void dx_info(dongle_t *d, dongle_info_t *out);
 void dx_note_proto(dongle_t *d, proto_t p);
 void dx_note_fw(dongle_t *d, const char *running, const char *version);
 bool dx_ready(dongle_t *d);
+// dx_ready, and in *reopening whether the stick watchdog is reopening its port meanwhile (the client stays: the
+// reopen drops it itself if the port doesn't open again).
+bool dx_ready_state(dongle_t *d, bool *reopening);
 bool dx_identified(dongle_t *d);  // a supported USB serial adapter has been seen for it (open or not)
 // Blocking write (up to timeout_ms). ESP_ERR_INVALID_STATE when not connected. Paced: at most 64-byte USB
 // transfers with idle line between back-to-back ones, held while the NCP says XOFF (txpace_core.h).
@@ -140,3 +143,9 @@ esp_err_t dongle_set_baud(uint32_t baud);
 esp_err_t dongle_set_lines(bool dtr, bool rts);
 // CP2102N GPIO latch (SLZB-07 style reset lines); ESP_ERR_NOT_SUPPORTED on other chips.
 esp_err_t dongle_set_gpio(uint8_t mask, uint8_t state);
+
+#ifdef CONFIG_BRIDGE_TEST_HOOKS
+// POST /api/debug/reopen: the dongle task reopens radio's (0-based) stick as the stick watchdog would. False when
+// that radio has no open stick.
+bool dongle_test_reopen(int radio);
+#endif
