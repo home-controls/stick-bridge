@@ -38,6 +38,10 @@ struct dongle {
     us_port_t port;  // port.h is the open device (NULL when none)
     volatile bool ready;
     volatile bool gone;  // the CDC driver saw it leave; the dongle task closes it
+    uint32_t reopen_seq;  // odd while reopen_dongle runs (__atomic only): see dx_ready_state
+#ifdef CONFIG_BRIDGE_TEST_HOOKS
+    volatile bool test_reopen;  // POST /api/debug/reopen: the dongle task reopens the stick
+#endif
     uint32_t baud;
 
     // What's plugged in (set from the USB enumeration callback, read by everyone else).
@@ -119,6 +123,18 @@ static void flow_line_reset(dongle_t *d);
 dongle_t *dongle_at(int radio) { return &s_d[radio < 0 || radio >= RADIO_MAX ? 0 : radio]; }
 StreamBufferHandle_t dx_rx_stream(dongle_t *d) { return d->rx; }
 bool dx_ready(dongle_t *d) { return d->ready; }
+
+static bool reopen_running(dongle_t *d) { return __atomic_load_n(&d->reopen_seq, __ATOMIC_ACQUIRE) & 1u; }
+
+// ready, read together with whether reopen_dongle is under way: a reopen that starts or ends while ready is being
+// read still counts (reopen_seq changed), so the radio's task never takes a reopen for the stick going away.
+bool dx_ready_state(dongle_t *d, bool *reopening) {
+    uint32_t s = __atomic_load_n(&d->reopen_seq, __ATOMIC_ACQUIRE);
+    bool ready = __atomic_load_n(&d->ready, __ATOMIC_ACQUIRE);
+    *reopening = (s & 1u) || __atomic_load_n(&d->reopen_seq, __ATOMIC_ACQUIRE) != s;
+    return ready;
+}
+
 bool dx_identified(dongle_t *d) { return d->have_target; }
 bool dx_claimed(dongle_t *d) { return d->claimed; }
 
@@ -586,7 +602,8 @@ static void try_open(dongle_t *d) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         return;
     }
-    dx_flush_rx(d);
+    // A reopen keeps its client: what the stick sent before the port closed is still the client's, in order.
+    if (!reopen_running(d)) dx_flush_rx(d);
     set_err(d, "");
     d->ready = true;
     stats_lock();
@@ -750,10 +767,15 @@ static void reforce_full_speed(void) {
     if (!cycle_j3(true)) stats_event(EV_ERROR, "J3 didn't power on again after re-forcing full speed: reboot the bridge");
 }
 
-// The stick stays put, but its port is closed and opened again, so the CDC driver reads it afresh. Its client is
-// dropped as well: it starts its protocol over instead of waiting on frames lost meanwhile.
+// The stick stays put, but its port is closed and opened again, so the CDC driver reads it afresh. The radio on it
+// doesn't restart (closing the port leaves DTR and RTS alone and opening sets the same line settings), so when the
+// port opens again its client keeps its connection: the few bytes lost meanwhile are its protocol's to recover (ASH
+// resends; ZNP, Spinel and Z-Wave time out and retry), where a closed socket stops Zigbee2MQTT. Bytes the client
+// sends meanwhile wait in dx_write. Only a stick that doesn't open again loses its client. reopen_seq is odd
+// throughout (dx_ready_state).
 static void reopen_dongle(dongle_t *d) {
-    bridge_kick_radio(d->idx, "the stick's USB link was reset");
+    int64_t t0 = esp_timer_get_time();
+    __atomic_add_fetch(&d->reopen_seq, 1, __ATOMIC_SEQ_CST);
     if (d->port.h != NULL) {
         d->ready = false;
         lock_fed(d->tx_lock);
@@ -779,6 +801,13 @@ static void reopen_dongle(dongle_t *d) {
     sw_closed(&d->sw);
     portEXIT_CRITICAL(&d->sw_mux);
     try_open(d);  // and if that fails, the dongle task keeps trying (an unplugged stick is freed by scan_bus)
+    bool ok = d->ready;
+    // Kicked before the reopen ends, so the radio's task gives this reason rather than "the stick went away".
+    if (!ok) bridge_kick_radio(d->idx, "the stick's USB link was reset and it didn't open again");
+    __atomic_add_fetch(&d->reopen_seq, 1, __ATOMIC_SEQ_CST);
+    if (ok)
+        stats_event(EV_INFO, "Radio %d: stick reopened in %lu ms; a connected client keeps its connection", d->idx + 1,
+                    (unsigned long)((esp_timer_get_time() - t0) / 1000));
 }
 
 // Sticks that stopped being read (stickwd_core.c): reopen them, power-cycle J3 when a reopen didn't help, restart the
@@ -826,6 +855,15 @@ static void stick_watchdog(void) {
         if (act[i] == SW_REOPEN) reopen_dongle(&s_d[i]);
 }
 
+#ifdef CONFIG_BRIDGE_TEST_HOOKS
+bool dongle_test_reopen(int radio) {
+    if (radio < 0 || radio >= RADIO_MAX || !s_task || !s_d[radio].ready) return false;
+    s_d[radio].test_reopen = true;
+    xTaskNotify(s_task, 0, eSetBits);  // just wakes the dongle task
+    return true;
+}
+#endif
+
 static void dongle_task(void *arg) {
     (void)arg;
     watchdog_task_add();
@@ -843,6 +881,15 @@ static void dongle_task(void *arg) {
         }
         for (int i = 0; i < RADIO_MAX; i++) {
             dongle_t *d = &s_d[i];
+#ifdef CONFIG_BRIDGE_TEST_HOOKS
+            if (d->test_reopen) {
+                d->test_reopen = false;
+                if (d->port.h != NULL && !d->claimed) {
+                    stats_event(EV_WARN, "Radio %d: reopening the stick (test hook)", i + 1);
+                    reopen_dongle(d);
+                }
+            }
+#endif
             if (d->adopt_pending) {
                 d->adopt_pending = false;
                 adopt(d);
@@ -1002,6 +1049,9 @@ static const tp_io_t s_tp_io = {
 esp_err_t dx_write(dongle_t *d, const uint8_t *data, size_t len, uint32_t timeout_ms, size_t *sent) {
     if (sent) *sent = 0;
     if (d->claimed) return ESP_ERR_INVALID_STATE;  // the flasher has it
+    // The port is being reopened (reopen_dongle, normally a few ms): the client's bytes wait for it, not lost.
+    int64_t until = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    while (!d->ready && reopen_running(d) && esp_timer_get_time() < until) vTaskDelay(pdMS_TO_TICKS(5));
     if (!d->ready) return ESP_ERR_INVALID_STATE;
     // Bounded: the line may be held by a settings change waiting on a stick that stopped answering, and the radio's
     // receive task (the caller) is on the task watchdog. A timeout is one failed write, not a restart.

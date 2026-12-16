@@ -72,7 +72,7 @@ menu "Zigbee Ethernet bridge"
         default "home-controls/stick-bridge"
 
     config BRIDGE_TEST_HOOKS
-        bool "Test hooks (POST /api/debug/watchdog): never in a release"
+        bool "Test hooks (POST /api/debug/watchdog, /api/debug/reopen): never in a release"
         default n
 
     config BRIDGE_TEST_UPDATE_URL
