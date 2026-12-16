@@ -334,6 +334,12 @@ each boot (number, firmware, reset reason), "Clock set", lines lost if the write
   help, the next one power-cycles J3, then the bridge restarts. A stick that never answered since it was plugged in
   (the wrong baud, say) only gets the reopen, never a step that disturbs the other radios. Each step is in the event
   log; anything the stick sends ends it.
+- **Reopen keeps the client** (2.3.3, `reopen_dongle`): the radio doesn't restart when its port is reopened (DTR and
+  RTS stay as they were), so a stick that opens again keeps its TCP client: ASH resends what was lost, ZNP, Spinel and
+  Z-Wave time out and retry. Before, the client was dropped first and Zigbee2MQTT stopped on the closed socket.
+  `reopen_seq` is odd while a reopen runs: the radio's task doesn't count that as the stick going away
+  (`dx_ready_state`), the client's bytes wait in `dx_write`, and the stick's buffered bytes aren't flushed. A stick
+  that doesn't open again drops its client ("didn't open again"); a J3 power cycle or a stick that leaves still does.
 - The reason survives the reboot (RTC memory): event log "Restarted by the watchdog: ...", `sys.watchdog` in
   `/api/status`, System page, and Zigbee Studio's adapter card.
 
@@ -344,7 +350,7 @@ each boot (number, firmware, reset reason), "Clock set", lines lost if the write
 | Protocol decoder (host) | `python test/host/test_decoder.py`: the firmware's own `ezsp_decode.c` + `stats.c` built in WSL with ASan/UBSan, fed scripted Z2M↔coordinator conversations (an independent Python ASH/EZSP encoder) byte by byte, in random chunks and in whole reads; fuzzed; device-table overflow |
 | Live API stress | `python test/live_stress.py <host> <pw-file>`: realistic and overload polling, session churn, malformed input, TCP and HTTP connection floods, interrupted/oversized/stalled uploads, no reboot, memory back |
 | Soak | `python test/soak.py <host> <pw-file> [minutes]`: dashboards + Studio-style polling + port probes, memory trend |
-| Watchdogs | Test build (`idf.py -B build-test -D BRIDGE_TEST=1 -D SDKCONFIG=sdkconfig.test build`, version `x.y.z+test`, adds `POST /api/debug/watchdog?kind=task|heap|net`), then `python test/watchdog_test.py <host> <pw-file>` |
+| Watchdogs | Test build (`idf.py -B build-test -D BRIDGE_TEST=1 -D SDKCONFIG=sdkconfig.test build`, version `x.y.z+test`, adds `POST /api/debug/watchdog?kind=task|heap|net` and `POST /api/debug/reopen?radio=n`), then `python test/watchdog_test.py <host> <pw-file>`. Reopen: with Zigbee2MQTT connected, `POST /api/debug/reopen?radio=1` must log "stick reopened ... keeps its connection" with no client drop, and Zigbee2MQTT must keep running |
 | Update over the network | `python tools/ota_install.py <host> <pw-file> [image]` |
 | Broken updates | `python tools/ota_test.py <images dir>`: an OTA test build (see the script) installs anything newer from a release server on the PC, which serves a different bad release each time: bad manifests (404, not JSON, missing/bad md5, 10 MB, hangs, redirect loop, 6 KB notes), MD5 / SHA-256 / size mismatch, truncated (both encodings), extra bytes, 404, other chip, other project, version mismatch, not an image, corrupt image with matching hashes, stall, 2 KB/s drip, a power cut mid-download, firmware that crashes at boot, firmware with no network, then a good release. Each must be refused (or rolled back) with the bridge still up on the right firmware |
 | Stored log format (host) | `python test/host/test_logstore.py`: `logstore_core.c` built in WSL with ASan/UBSan on a simulated NOR flash (erase = 0xFF, writes only clear bits, overwrites reported): blank and garbage areas, wrapping with remounts, 400 rounds of power cuts mid-write and mid-erase, clear + floor, a reader lapped by the writer; stamps against Python's UTC dates |

@@ -1943,6 +1943,16 @@ static esp_err_t h_debug_watchdog(httpd_req_t *req) {
         return send_error(req, "400 Bad Request", "kind is task, heap or net");
     return send_ok(req);
 }
+
+// Reopens a radio's stick as the stick watchdog does after a USB error (its client should stay connected).
+static esp_err_t h_debug_reopen(httpd_req_t *req) {
+    REQUIRE_SESSION(req);
+    char q[32], v[4];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK || httpd_query_key_value(q, "radio", v, sizeof(v)) != ESP_OK ||
+        !dongle_test_reopen((int)strtol(v, NULL, 10) - 1))
+        return send_error(req, "400 Bad Request", "radio is 1-4, with its stick open");
+    return send_ok(req);
+}
 #endif
 
 // ---------------------------------------------------------------- server
@@ -2153,6 +2163,7 @@ void web_start(void) {
         {"/metrics", HTTP_GET, h_metrics},
 #ifdef CONFIG_BRIDGE_TEST_HOOKS
         {"/api/debug/watchdog", HTTP_POST, h_debug_watchdog},
+        {"/api/debug/reopen", HTTP_POST, h_debug_reopen},
 #endif
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
