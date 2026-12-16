@@ -387,11 +387,12 @@ static void rx_task(void *arg) {
             l->kick = false;
             if (l->client >= 0) drop_client(l, l->kick_why);
         }
-        bool ready = dx_ready(l->d);
-        if (l->dongle_was_ready && !ready && l->client >= 0)
+        bool reopening;
+        bool ready = dx_ready_state(l->d, &reopening);
+        if (l->dongle_was_ready && !ready && !reopening && l->client >= 0)
             drop_client(l, "the stick went away");
         if (dx_claimed(l->d) && l->client >= 0) drop_client(l, "the stick's firmware is being updated");
-        l->dongle_was_ready = ready;
+        l->dongle_was_ready = ready || (reopening && l->dongle_was_ready);
 
         fd_set rfds;
         FD_ZERO(&rfds);
