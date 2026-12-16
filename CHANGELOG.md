@@ -2,6 +2,10 @@
 
 Each version's notes are what the bridge shows before installing it, so keep them under 500 bytes.
 
+## 2.3.3
+
+Zigbee2MQTT no longer restarts after a short USB glitch: when the bridge reopens a stick after a USB error and it opens again at once, Zigbee2MQTT (or ZHA, the border router, Z-Wave JS) stays connected and its own protocol recovers the few bytes lost. Only a stick that doesn't come back closes the connection.
+
 ## 2.3.2
 
 Security fixes (GHSA-pj8g-6jrj-83gv): the dashboard only answers to the bridge's address and local names; password changes count wrong tries; a locked-out address stays locked. A stick no longer read after a USB error, which left its radio deaf until a reboot, is reopened by itself (then J3 is power-cycled if needed). Bytes to a paused stick are no longer dropped; ZHA sticks on radios 2-4 get XON/XOFF. Please update.
