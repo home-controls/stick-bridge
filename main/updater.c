@@ -21,6 +21,7 @@
 #include "fwcheck.h"
 #include "watchdog.h"
 #include "fwcat_core.h"
+#include "http_cutoff.h"
 #include "url_core.h"
 #include "updtrain_core.h"
 #include "version_core.h"
@@ -46,8 +47,9 @@ static const char *TAG = "updater";
 #define FIRST_CHECK_S 15
 #define CHECK_EVERY_S (TEST_LOOP ? 20 : 6 * 3600)
 #define MANIFEST_MAX 8192
-// A whole download, however slowly the server drips it (each read also times out after 15 s).
+// A whole request, redirects included, however slowly the server drips it (http_cutoff.c).
 #define DOWNLOAD_DEADLINE_S (TEST_LOOP ? 40 : 300)
+#define MANIFEST_DEADLINE_US (60 * 1000000LL)
 
 typedef enum { UP_IDLE, UP_CHECKING, UP_UPTODATE, UP_AVAILABLE, UP_DOWNLOADING, UP_REBOOTING, UP_ERROR } up_state_t;
 static const char *const STATE_NAMES[] = {"idle", "checking", "uptodate", "available", "downloading", "rebooting", "error"};
@@ -141,7 +143,8 @@ static esp_err_t on_http_event(esp_http_client_event_t *e) {
 // Opens url and reads the response headers, following up to 4 redirects. Returns the client (the
 // caller cleans it up) with *status set, or NULL with *why set. Each hop gets a fresh client: one
 // reused after esp_http_client_set_redirection() read the new body wrongly.
-static esp_http_client_handle_t open_url(const char *url, int *status, int64_t *len, const char **why) {
+// co (or NULL): the request's deadline; it watches the connection returned, so unwatch it before the cleanup.
+static esp_http_client_handle_t open_url(const char *url, http_cutoff_t *co, int *status, int64_t *len, const char **why) {
     char *next = malloc(URL_MAX);
     location_t loc = {.buf = malloc(URL_MAX), .cap = URL_MAX};
     if (!next || !loc.buf) {
@@ -155,6 +158,10 @@ static esp_http_client_handle_t open_url(const char *url, int *status, int64_t *
     *len = -1;
     esp_http_client_handle_t ret = NULL;
     for (int hop = 0;; hop++) {
+        if (http_cutoff_late(co)) {
+            *why = "the server took too long";
+            break;
+        }
         esp_http_client_config_t cfg = {
             .url = next,
             .timeout_ms = 15000,
@@ -175,12 +182,14 @@ static esp_http_client_handle_t open_url(const char *url, int *status, int64_t *
         if (esp_http_client_open(c, 0) != ESP_OK) {
             *why = "can't connect";
         } else {
+            http_cutoff_watch(co, c);
             *len = esp_http_client_fetch_headers(c);
             *status = esp_http_client_get_status_code(c);
             const char *h = strstr(next, "://");
             ESP_LOGI(TAG, "hop %d: %.40s -> HTTP %d, length %lld", hop + 1, h ? h + 3 : next, *status, (long long)*len);
             bool redirect = *status == 301 || *status == 302 || *status == 303 || *status == 307 || *status == 308;
-            if (*status == 0 || *len < -1) *why = "no answer";  // -1 is a chunked response (no length), not an error
+            if (*status == 0 || *len < -1)  // -1 is a chunked response (no length), not an error
+                *why = http_cutoff_late(co) ? "the server took too long" : "no answer";
             else if (!redirect) {
                 // the caller reads the body with this client: the handler must not keep pointing at loc, whose buffer
                 // is freed below (chunked trailers go through the header callback too)
@@ -193,10 +202,12 @@ static esp_http_client_handle_t open_url(const char *url, int *status, int64_t *
             else if (!TEST_LOOP && url_scheme(next) != URL_HTTPS)
                 *why = "redirected to a plain http address";  // the whole chain stays https (test builds' local server aside)
             else {
+                http_cutoff_unwatch(co);
                 esp_http_client_cleanup(c);
                 continue;  // next hop, new connection
             }
         }
+        http_cutoff_unwatch(co);
         esp_http_client_cleanup(c);
         break;
     }
@@ -218,13 +229,16 @@ static void log_error_body(esp_http_client_handle_t c, int status, const char *u
     ESP_LOGW(TAG, "%.48s answered HTTP %d: %s", h ? h + 3 : url, status, eb);
 }
 
-static esp_http_client_handle_t open_url_retry(const char *url, int *status, int64_t *len, const char **why) {
+static esp_http_client_handle_t open_url_retry(const char *url, http_cutoff_t *co, int *status, int64_t *len, const char **why) {
     for (int attempt = 0;; attempt++) {
-        esp_http_client_handle_t c = open_url(url, status, len, why);
+        esp_http_client_handle_t c = open_url(url, co, status, len, why);
         bool server_trouble = !c || *status >= 500;
         if (c && *status >= 400) log_error_body(c, *status, url);
-        if (!server_trouble || attempt >= 1) return c;
-        if (c) esp_http_client_cleanup(c);
+        if (!server_trouble || attempt >= 1 || http_cutoff_late(co)) return c;
+        if (c) {
+            http_cutoff_unwatch(co);
+            esp_http_client_cleanup(c);
+        }
         ESP_LOGW(TAG, "%s: trying once more in 2 s", c ? "server error" : *why ? *why : "no connection");
         vTaskDelay(pdMS_TO_TICKS(2000));
     }
@@ -252,13 +266,16 @@ static esp_err_t resolve_manifest(const bridge_settings_t *cfg, char *out, size_
     int status = 0;
     int64_t len;
     const char *w = "can't connect";
+    http_cutoff_t co;
+    http_cutoff_start(&co, RC_LIST_DEADLINE_US);
     esp_http_client_handle_t c =
-        open_url_retry("https://api.github.com/repos/" CONFIG_BRIDGE_UPDATE_REPO "/releases?per_page=10", &status, &len, &w);
+        open_url_retry("https://api.github.com/repos/" CONFIG_BRIDGE_UPDATE_REPO "/releases?per_page=10", &co, &status, &len, &w);
     if (!c) {
         snprintf(why, why_len, "GitHub's releases list: %s", w);
         return ESP_FAIL;
     }
     if (status != 200) {
+        http_cutoff_unwatch(&co);
         esp_http_client_cleanup(c);
         if (status == 403 || status == 429) snprintf(why, why_len, "GitHub's API limit was reached (HTTP %d): try again in an hour", status);
         else snprintf(why, why_len, "GitHub's releases list answered HTTP %d", status);
@@ -274,13 +291,11 @@ static esp_err_t resolve_manifest(const bridge_settings_t *cfg, char *out, size_
         ut_pick_init(p);
         fc_json_init(j, rc_asset, p);
         size_t total = 0;
-        int64_t t0 = esp_timer_get_time();
-        for (;;) {
+        while (total <= RC_LIST_MAX && !http_cutoff_late(&co)) {  // what was read by then still counts
             int r = esp_http_client_read(c, buf, 2048);
             if (r <= 0) break;
             fc_json_feed(j, buf, (size_t)r);
             total += (size_t)r;
-            if (total > RC_LIST_MAX || esp_timer_get_time() - t0 > RC_LIST_DEADLINE_US) break;
         }
         if (p->found) {
             strlcpy(out, p->url, cap);
@@ -290,6 +305,7 @@ static esp_err_t resolve_manifest(const bridge_settings_t *cfg, char *out, size_
             snprintf(why, why_len, "no release on GitHub has a manifest.json");
         }
     }
+    http_cutoff_unwatch(&co);
     esp_http_client_cleanup(c);
     free(buf);
     free(p);
@@ -316,14 +332,25 @@ static void do_check(void) {
     int status = 0, n = 0;
     int64_t len;
     const char *why = NULL;
-    esp_http_client_handle_t c = open_url_retry(src, &status, &len, &why);
+    bool late = false;
+    http_cutoff_t co;
+    http_cutoff_start(&co, MANIFEST_DEADLINE_US);
+    esp_http_client_handle_t c = open_url_retry(src, &co, &status, &len, &why);
     if (c) {
-        while (n < MANIFEST_MAX) {
+        while (n < MANIFEST_MAX && !(late = http_cutoff_late(&co))) {
             int r = esp_http_client_read(c, body + n, MANIFEST_MAX - n);
-            if (r <= 0) break;
+            if (r <= 0) {
+                late = r < 0 && http_cutoff_late(&co);
+                break;
+            }
             n += r;
         }
+        http_cutoff_unwatch(&co);
         esp_http_client_cleanup(c);
+    }
+    if (c && status == 200 && late) {
+        free(body);
+        return set_error("Update check failed: %s", "the release manifest took too long");
     }
     if (!c || status != 200) {
         free(body);
@@ -408,21 +435,23 @@ static void do_install(void) {
     char ver[33] = "";
     int got = 0, have = 0, status = 0;
     int64_t len = -1, started = esp_timer_get_time();
+    http_cutoff_t co;
+    http_cutoff_start(&co, DOWNLOAD_DEADLINE_S * 1000000LL);
     esp_http_client_handle_t c = NULL;
     if (!buf || !part) fail = "out of memory";
     else if (part->size < (size_t)r.size) fail = "the release doesn't fit the firmware slot";
-    else if (!(c = open_url_retry(r.url, &status, &len, &fail))) {
+    else if (!(c = open_url_retry(r.url, &co, &status, &len, &fail))) {
         // fail says why
     } else if (status != 200) fail = "the download answered with an error";
     else if (len > 0 && len != r.size) fail = "the download's size doesn't match the release";
     while (!fail && got < r.size) {
-        if (esp_timer_get_time() - started > DOWNLOAD_DEADLINE_S * 1000000LL) {
+        if (http_cutoff_late(&co)) {
             fail = "the download took too long";
             break;
         }
         int n = esp_http_client_read(c, (char *)buf + have, 4096 - have);
         if (n <= 0) {
-            fail = "the download stopped early";
+            fail = http_cutoff_late(&co) ? "the download took too long" : "the download stopped early";
             break;
         }
         mbedtls_sha256_update(&sha, buf + have, n);
@@ -452,6 +481,7 @@ static void do_install(void) {
     }
     // A server that sends more than the release says: read one more byte to find out.
     if (!fail && c && esp_http_client_read(c, (char *)buf, 1) > 0) fail = "the download is bigger than the release";
+    http_cutoff_unwatch(&co);
     if (c) esp_http_client_cleanup(c);
     free(buf);
 
