@@ -1647,8 +1647,9 @@ static esp_err_t h_dongles(httpd_req_t *req) {
     return send_json(req, a);
 }
 
-// ?radio=n picks the radio whose stick the firmware pages work on; it stays picked. Refused while another
-// radio's stick is being flashed. false = the error answer has been sent.
+// ?radio=n on a POST picks the radio whose stick the firmware pages work on (the radio an upload is checked against and
+// a flash goes to); it stays picked. Refused while another radio's stick is being flashed. false = the error answer
+// has been sent.
 static bool pick_radio(httpd_req_t *req) {
     char q[200], v[8];
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK || httpd_query_key_value(q, "radio", v, sizeof(v)) != ESP_OK)
@@ -1668,8 +1669,22 @@ static bool pick_radio(httpd_req_t *req) {
     return true;
 }
 
+// The picked radio's stick firmware. Reading it changes nothing: a GET that picked the radio (before 2.3.4) let a link,
+// a prefetch or a page another tab left open move the flash target, so ?radio=n here is refused, not quietly ignored.
 static esp_err_t h_dongle_get(httpd_req_t *req) {
     REQUIRE_AUTH(req);
+    char q[200], v[8];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK && httpd_query_key_value(q, "radio", v, sizeof(v)) == ESP_OK)
+        return send_error(req, "400 Bad Request", "Radios are picked with a POST now: reload the page");
+    return send_dongle_state(req);
+}
+
+// POST ?radio=n: picks the radio (pick_radio) and answers with its stick firmware, as GET does.
+static esp_err_t h_dongle_pick(httpd_req_t *req) {
+    REQUIRE_SESSION(req);
+    char q[200], v[8];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK || httpd_query_key_value(q, "radio", v, sizeof(v)) != ESP_OK)
+        return send_error(req, "400 Bad Request", "radio missing");
     if (!pick_radio(req)) return ESP_OK;
     return send_dongle_state(req);
 }
@@ -2028,6 +2043,24 @@ static void mon_mark(int fd, bool busy) {
     portEXIT_CRITICAL(&s_mon_mux);
 }
 
+// mon_mark(fd, true) for a socket that can still answer. false, and nothing marked, when the monitor already sent it a
+// FIN for sitting idle: a request that crossed the FIN can't be answered, and a browser retries a keep-alive request
+// that got no answer on a new connection, so running it here could run a POST twice. One critical section, so the
+// monitor can't send the FIN between the check and the mark (it never sends one to a busy socket).
+static bool mon_begin(int fd) {
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_mon_mux);
+    mon_t *m = mon_find(fd);
+    bool fin = m && m->fin_us;
+    if (m && !fin) {
+        m->busy = true;
+        m->long_ok = false;
+        m->last_us = m->busy_us = now;
+    }
+    portEXIT_CRITICAL(&s_mon_mux);
+    return !fin;
+}
+
 static void mon_allow_long(httpd_req_t *req) {
     int fd = httpd_req_to_sockfd(req);
     portENTER_CRITICAL(&s_mon_mux);
@@ -2040,7 +2073,7 @@ static void mon_allow_long(httpd_req_t *req) {
 #define PURGE_US (5 * 1000 * 1000LL)
 static esp_err_t dispatch(httpd_req_t *req) {
     int fd = httpd_req_to_sockfd(req);
-    mon_mark(fd, true);
+    if (!mon_begin(fd)) return ESP_FAIL;  // the server closes the socket without running the handler
     s_body_read = false;
     esp_err_t e;
     // A page another site rebinds to the bridge's address is the browser's own site to the browser, so it could read the
@@ -2150,6 +2183,7 @@ void web_start(void) {
         {"/api/update/check", HTTP_POST, h_update_check},
         {"/api/update/install", HTTP_POST, h_update_install},
         {"/api/dongle", HTTP_GET, h_dongle_get},
+        {"/api/dongle", HTTP_POST, h_dongle_pick},
         {"/api/dongles", HTTP_GET, h_dongles},
         {"/api/dongle/image", HTTP_POST, h_dongle_image},
         {"/api/dongle/image/delete", HTTP_POST, h_dongle_delete},

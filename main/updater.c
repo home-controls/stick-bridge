@@ -21,6 +21,7 @@
 #include "fwcheck.h"
 #include "watchdog.h"
 #include "fwcat_core.h"
+#include "url_core.h"
 #include "updtrain_core.h"
 #include "version_core.h"
 #include "mbedtls/md5.h"
@@ -137,19 +138,6 @@ static esp_err_t on_http_event(esp_http_client_event_t *e) {
     return ESP_OK;
 }
 
-// The next address from a Location value: absolute as is, or "/path" on the current scheme and host. false when it is
-// neither or doesn't fit.
-static bool next_hop(const char *loc, char *url, size_t cap) {
-    if (strncmp(loc, "https://", 8) == 0 || strncmp(loc, "http://", 7) == 0) return strlcpy(url, loc, cap) < cap;
-    if (loc[0] != '/') return false;
-    const char *s = strstr(url, "://");
-    const char *end = s ? strchr(s + 3, '/') : NULL;
-    size_t base = end ? (size_t)(end - url) : strlen(url);
-    if (base + strlen(loc) + 1 > cap) return false;
-    strcpy(url + base, loc);
-    return true;
-}
-
 // Opens url and reads the response headers, following up to 4 redirects. Returns the client (the
 // caller cleans it up) with *status set, or NULL with *why set. Each hop gets a fresh client: one
 // reused after esp_http_client_set_redirection() read the new body wrongly.
@@ -200,9 +188,9 @@ static esp_http_client_handle_t open_url(const char *url, int *status, int64_t *
                 ret = c;
                 break;
             } else if (hop >= 4) *why = "too many redirects";
-            else if (!loc.buf[0] || !next_hop(loc.buf, next, URL_MAX))
+            else if (!loc.buf[0] || !url_resolve(next, loc.buf, next, URL_MAX))
                 *why = "bad redirect";
-            else if (!TEST_LOOP && strncmp(next, "https://", 8) != 0)
+            else if (!TEST_LOOP && url_scheme(next) != URL_HTTPS)
                 *why = "redirected to a plain http address";  // the whole chain stays https (test builds' local server aside)
             else {
                 esp_http_client_cleanup(c);
@@ -358,18 +346,16 @@ static void do_check(void) {
         cJSON_Delete(j);
         return set_error("Update check failed: the release manifest is incomplete%s", NULL);
     }
-    char url[256];
-    if (strncmp(file->valuestring, "http://", 7) == 0 && !TEST_LOOP) {
+    // An absolute address as is, or one relative to the manifest. A cut-off address would fetch something else (or
+    // nothing), so one that doesn't fit is an error.
+    char url[sizeof(s_up.url)];
+    if (!url_resolve(src, file->valuestring, url, sizeof(url))) {
+        cJSON_Delete(j);
+        return set_error("Update check failed: the release manifest's file address is unusable or too long%s", NULL);
+    }
+    if (url_scheme(url) != URL_HTTPS && !TEST_LOOP) {
         cJSON_Delete(j);
         return set_error("Update check failed: the release manifest points at a plain http address%s", NULL);
-    }
-    if (strncmp(file->valuestring, "https://", 8) == 0 || strncmp(file->valuestring, "http://", 7) == 0) {
-        strlcpy(url, file->valuestring, sizeof(url));
-    } else {  // relative to the manifest
-        strlcpy(url, src, sizeof(url));
-        char *slash = strrchr(url, '/');
-        if (slash) slash[1] = 0;
-        strlcat(url, file->valuestring, sizeof(url));
     }
     const char *current = esp_app_get_description()->version;
     char latest[sizeof(s_up.latest)];
