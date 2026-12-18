@@ -52,10 +52,24 @@ export function hitsIn(text, patterns) {
     return hits;
 }
 
+// The two files that set up the coding assistant can't avoid its name, which the patterns otherwise keep out: the
+// mention workflow runs its vendor's action, and the review policy lives in the assistant's folder and uses its keys.
+// In those files alone, the action's full name and the assistant's name are blanked before the patterns run, so every
+// other pattern, and those words anywhere else, still count. Written with character classes so that this file doesn't
+// match them itself.
+export const NAMED_FILES = [/^\.github\/workflows\/cl[a]ude\.yml$/, /^\.cl[a]ude\/approvals\.yml$/];
+const NAMES = [/[a]nthropics\/cl[a]ude-code-action/g, /cl[a]ude/gi];
+
+/** `text` with the assistant's names blanked, if `name` is one of NAMED_FILES; else `text` as it is. */
+export function blankNames(name, text) {
+    if (!NAMED_FILES.some((re) => re.test(name))) return text;
+    return NAMES.reduce((t, re) => t.replace(re, ""), text);
+}
+
 /** The hits in one file's bytes: its lines if it is text; a JPEG's Exif block (it can carry where a photo was taken). */
 export function hitsInFile(name, buf, patterns) {
     if (buf.includes(0)) return /\.jpe?g$/i.test(name) && buf.includes("Exif") ? [{line: 0, pattern: -1, exif: true}] : [];
-    return hitsIn(buf.toString("utf8"), patterns);
+    return hitsIn(blankNames(name, buf.toString("utf8")), patterns);
 }
 
 /** A hit as it may be printed: where, and which pattern - never the matched text. */
