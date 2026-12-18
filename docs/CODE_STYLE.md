@@ -111,6 +111,9 @@ firmware serves.
 - `main/web/index.html` is committed build output: `npm run build` in `web/` bundles the page and
   `tools/inline-web.mjs` inlines it into this one file, which the firmware embeds (so the firmware builds without
   Node). Commit it whenever `web/` changes; CI fails when a fresh build differs from it. Biome doesn't cover `main/`.
+  Dependabot's npm updates can't rebuild it, so when it is the only difference, CI keeps the page it built and
+  `.github/workflows/dependabot-rebuild.yml` commits it to the pull request and starts CI on it again
+  (`workflow_dispatch`, runner `ubuntu-24.04`); that workflow runs no code from the pull request.
 - `tools/`: release and test scripts in Python (`release_info.py`, `publish_release.py`, the mock bridge, OTA tests)
   and Node (`privacy-check.mjs`, the inliner). `test/host/`: the host tests, Python drivers (`test_*.py`) that
   compile a C harness (`*_harness.c`) around a `*_core.c` with ASan and UBSan and check its output. Ruff covers both,
