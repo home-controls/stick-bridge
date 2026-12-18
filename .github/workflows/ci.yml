@@ -12,12 +12,23 @@
 # (repository setting). The release workflow passes runner "ubuntu-24.04" so release files are always built on
 # GitHub's clean runners. The firmware job always runs hosted: it builds inside the pinned ESP-IDF container, and the
 # TrueNAS runner has no container runtime.
+#
+# Dependabot's npm updates change the committed page (main/web/index.html), which Dependabot can't rebuild. When that
+# file is the only difference, the web job keeps the page it built as the artifact "dependabot-web-page", and the
+# "Dependabot rebuild" workflow commits it to the pull request and starts CI again through workflow_dispatch (a commit
+# made with the workflow token starts no pull_request run), passing runner "ubuntu-24.04".
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: runs-on for the jobs that may use the self-hosted runner (default self-hosted)
+        type: string
+        required: false
   workflow_call:
     inputs:
       runner:
@@ -66,12 +77,26 @@ jobs:
       # main/web/index.html is committed (the firmware build embeds it without Node's build tools), so the build must
       # leave the checkout as it found it
       - name: The committed build is this build
+        id: committed
         run: |
-          if [ -n "$(git status --porcelain)" ]; then
+          changed=$(git status --porcelain)
+          if [ -n "$changed" ]; then
             git status --short
+            if [ "$changed" = " M main/web/index.html" ]; then echo "page_only=true" >> "$GITHUB_OUTPUT"; fi
             echo "::error::the build changed committed files: run npm run build in web/ and commit the result"
             exit 1
           fi
+      # on Dependabot's pull requests, keep the page this build made for the "Dependabot rebuild" workflow to commit
+      - name: Keep the rebuilt page (Dependabot)
+        if: >-
+          failure() && steps.committed.outputs.page_only == 'true' && github.event_name == 'pull_request' &&
+          github.event.pull_request.user.login == 'dependabot[bot]' && !github.event.pull_request.head.repo.fork
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependabot-web-page
+          path: main/web/index.html
+          if-no-files-found: error
+          retention-days: 1
 
   host-tests:
     name: "C: host tests (ASan + UBSan)"

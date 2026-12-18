@@ -1,0 +1,79 @@
+# Dependabot rebuild: commits the dashboard page CI rebuilt to Dependabot's npm pull requests, so they arrive green.
+#
+# Dependabot updates web/package.json and its lockfile but can't rebuild the committed page (main/web/index.html), so
+# CI's "The committed build is this build" step fails. When the page is the only difference, CI's web job keeps the page
+# it built as the artifact "dependabot-web-page" (.github/workflows/ci.yml). This workflow then:
+#   1. downloads that artifact and checks it is one HTML page of a sane size
+#   2. commits it to the pull request's branch through the contents API, only if the branch is still at the commit CI
+#      built (a newer push gets its own run)
+#   3. starts CI on the branch through workflow_dispatch on GitHub's hosted runners: a commit made with the workflow
+#      token starts no pull_request run, and the main ruleset needs CI's checks on the new head commit
+#
+# It runs no code from the pull request: no checkout, no install, no build. The page it commits is what CI built from
+# Dependabot's lockfile, the same file a maintainer would commit by hand. workflow_run gives this job a write token
+# (Dependabot's own runs are read-only); it only acts on a CI run that Dependabot's pull_request started on a branch of
+# this repository named dependabot/npm_and_yarn/*.
+name: Dependabot rebuild
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] runs nothing from the pull request; see the header
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rebuild:
+    name: Commit the rebuilt page
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/npm_and_yarn/')
+    runs-on: ubuntu-24.04
+    # one rebuild at a time per branch; at job level, so a skipped run never displaces a waiting one
+    concurrency:
+      group: dependabot-rebuild-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    permissions:
+      contents: write # the commit
+      actions: write # read the artifact, start CI
+    steps:
+      - name: Commit the page and start CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/page"
+          if ! gh run download "$RUN_ID" -R "$REPO" -n dependabot-web-page -D "$dir"; then
+            echo "CI kept no rebuilt page: it failed for another reason, so there is nothing to commit"
+            exit 0
+          fi
+          page="$dir/index.html"
+          files=$(find "$dir" -type f | wc -l)
+          size=$(stat -c %s "$page")
+          if [ "$files" -ne 1 ] || [ "$size" -lt 10000 ] || [ "$size" -gt 1048576 ] ||
+             [ "$(head -c 15 "$page")" != "<!doctype html>" ]; then
+            echo "::error::the artifact is not one page of 10 KB to 1 MiB starting <!doctype html> ($files files, $size bytes)"
+            exit 1
+          fi
+
+          head=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq .object.sha)
+          if [ "$head" != "$HEAD_SHA" ]; then
+            echo "the branch moved on from $HEAD_SHA to $head: that push's own CI run decides"
+            exit 0
+          fi
+          blob=$(gh api "repos/$REPO/contents/main/web/index.html?ref=$HEAD_SHA" --jq .sha)
+          base64 -w0 "$page" > "$RUNNER_TEMP/page.b64"
+          jq -n --arg branch "$BRANCH" --arg sha "$blob" --rawfile content "$RUNNER_TEMP/page.b64" \
+            '{message: "web: rebuild the committed dashboard for this update", branch: $branch, sha: $sha,
+              content: $content}' > "$RUNNER_TEMP/put.json"
+          gh api -X PUT "repos/$REPO/contents/main/web/index.html" --input "$RUNNER_TEMP/put.json" \
+            --jq '"committed " + .commit.sha'
+
+          gh workflow run ci.yml -R "$REPO" --ref "$BRANCH" -f runner=ubuntu-24.04
+          echo "started CI on $BRANCH"
