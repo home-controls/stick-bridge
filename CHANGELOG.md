@@ -4,7 +4,7 @@ Each version's notes are what the bridge shows before installing it, so keep the
 
 ## 2.3.4
 
-Robustness fixes: a request that reaches a connection the bridge is closing is dropped instead of run (a browser's retry could run it twice). Redirects to "//host/path" or "HTTPS://" addresses work. Stick firmware downloads must be https, give up after 5 minutes and say when GitHub published no SHA-256. An update address too long to fit is refused instead of cut short. Picking a stick on System no longer happens through a page read.
+Robustness fixes: a request that reaches a connection the bridge is closing is dropped instead of run (a browser's retry could run it twice). Redirects to "//host/path" or "HTTPS://" addresses work. Stick firmware downloads must be https and say when GitHub published no SHA-256. Downloads give up after 5 minutes, also from a server that sends a byte at a time. An update address too long to fit is refused instead of cut short. Picking a stick on System no longer happens through a page read.
 
 ## 2.3.3
 
