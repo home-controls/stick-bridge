@@ -92,7 +92,8 @@ Wrong passwords count the same at the login, in Basic auth and when changing the
 | POST | `/api/password`, `/api/token`, `/api/token/revoke`, `/api/factory-reset {confirm:"RESET"}` | session only |
 | GET | `/api/update` | updates from git: state, current, latest, notes, size, done, md5, sha256, error |
 | POST | `/api/update/check`, `/api/update/install` | install answers 409 with the reason when there's nothing to install; install not with the token |
-| GET | `/api/dongle[?radio=n]` | the dongle's firmware: what it runs, the stored image (name, size, MD5, SHA-256, metadata, `problem`), flash progress/result. `?radio=n` (1.0.23) picks the radio these pages work on (it stays picked; 409 while another radio's stick is being flashed); the flash/check/download POSTs take it too |
+| GET | `/api/dongle` | the picked radio's stick firmware: what it runs, the stored image (name, size, MD5, SHA-256, metadata, `problem`), flash progress/result. Changes nothing: `?radio=n` is refused (400) since 2.3.4 |
+| POST | `/api/dongle?radio=n` | session only; picks the radio these pages work on (it stays picked; 409 while another radio's stick is being flashed) and answers as GET does. Before 2.3.4 the GET took `?radio=n`; the flash/check/download POSTs take it too |
 | GET | `/api/usb` | 1.0.23: USB devices on J3 (address, hub port, hub, speed, USB ID, product, radio), `fs_only`, `fs_forced`, `reforces`, `refused` |
 | POST | `/api/radio/forget` `{radio}` | 1.0.23, session only: free a radio's saved stick (409 while a stick is plugged into it) |
 | POST | `/api/dongle/image?name=<file>` (raw .gbl body), `/api/dongle/image/delete` | session only; the upload answers with the new state or 400 + why |

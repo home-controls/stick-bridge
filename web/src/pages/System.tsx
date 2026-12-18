@@ -462,7 +462,7 @@ function DongleFirmware() {
     const who = clientOf(lr?.role ?? "zigbee");
     const pick = async (i: number) => {
         try {
-            setD(await api<DongleFw>(`/api/dongle?radio=${i}`));
+            setD(await api<DongleFw>(`/api/dongle?radio=${i}`, {method: "POST"}));
         } catch (e: any) {
             toast(e.message, "error");
         }

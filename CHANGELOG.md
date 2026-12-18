@@ -2,6 +2,10 @@
 
 Each version's notes are what the bridge shows before installing it, so keep them under 500 bytes.
 
+## 2.3.4
+
+Robustness fixes: a request that reaches a connection the bridge is closing is dropped instead of run (a browser's retry could run it twice). Redirects to "//host/path" or "HTTPS://" addresses work. Stick firmware downloads must be https, give up after 5 minutes and say when GitHub published no SHA-256. An update address too long to fit is refused instead of cut short. Picking a stick on System no longer happens through a page read.
+
 ## 2.3.3
 
 Zigbee2MQTT no longer restarts after a short USB glitch: when the bridge reopens a stick after a USB error and it opens again at once, Zigbee2MQTT (or ZHA, the border router, Z-Wave JS) stays connected and its own protocol recovers the few bytes lost. Only a stick that doesn't come back closes the connection.

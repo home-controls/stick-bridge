@@ -13,10 +13,12 @@
 #include "esp_http_client.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "fwcat_core.h"
+#include "url_core.h"
 #include "mbedtls/sha256.h"
 #include "ncpflash.h"
 #include "net.h"
@@ -30,6 +32,10 @@ static const char *TAG = "fwcat";
 #define AUTO_FIRST_S 120      // first automatic check after boot
 #define AUTO_EVERY_S 86400    // then daily (the API allows 60 unauthenticated requests per hour)
 #define REUSE_S 600           // another radio's identical check younger than this is reused
+// A whole download or releases list, however slowly the server drips it (each read also times out after 20 s): the
+// image store stays taken until the download ends.
+#define DOWNLOAD_DEADLINE_US (300 * 1000000LL)
+#define LIST_DEADLINE_US (60 * 1000000LL)
 #define NOTIFY_CHECK BIT0
 #define NOTIFY_DOWNLOAD BIT1
 
@@ -92,19 +98,6 @@ static esp_err_t on_http_event(esp_http_client_event_t *e) {
     return ESP_OK;
 }
 
-// The next address from a Location value: absolute as is, or "/path" on the current scheme and host. false when it is
-// neither or doesn't fit.
-static bool next_hop(const char *loc, char *url, size_t cap) {
-    if (strncmp(loc, "https://", 8) == 0 || strncmp(loc, "http://", 7) == 0) return strlcpy(url, loc, cap) < cap;
-    if (loc[0] != '/') return false;
-    const char *s = strstr(url, "://");
-    const char *end = s ? strchr(s + 3, '/') : NULL;
-    size_t base = end ? (size_t)(end - url) : strlen(url);
-    if (base + strlen(loc) + 1 > cap) return false;
-    strcpy(url + base, loc);
-    return true;
-}
-
 static esp_http_client_handle_t gh_open(const char *url, bool api, int *status, int64_t *len, const char **why) {
     char *next = malloc(URL_MAX);
     location_t loc = {.buf = malloc(URL_MAX), .cap = URL_MAX};
@@ -154,9 +147,9 @@ static esp_http_client_handle_t gh_open(const char *url, bool api, int *status, 
                 ret = c;
                 break;
             } else if (hop >= 4) *why = "too many redirects";
-            else if (!loc.buf[0] || !next_hop(loc.buf, next, URL_MAX))
+            else if (!loc.buf[0] || !url_resolve(next, loc.buf, next, URL_MAX))
                 *why = "bad redirect";
-            else if (strncmp(next, "https://", 8) != 0)
+            else if (url_scheme(next) != URL_HTTPS)
                 *why = "redirected to a plain http address";  // downloads stay https all the way
             else {
                 esp_http_client_cleanup(c);
@@ -487,9 +480,15 @@ static void do_check(int radio) {
                 why = "out of memory";
             } else {
                 fc_json_init(j, on_asset, sc);
-                int r;
-                while ((r = esp_http_client_read(c, buf, 4096)) > 0) fc_json_feed(j, buf, (size_t)r);
-                if (r < 0) why = "the download broke off";
+                int r = 0;
+                bool late = false;
+                int64_t t0 = esp_timer_get_time();
+                while (!late && (r = esp_http_client_read(c, buf, 4096)) > 0) {
+                    fc_json_feed(j, buf, (size_t)r);
+                    late = esp_timer_get_time() - t0 > LIST_DEADLINE_US;
+                }
+                if (late) why = "GitHub's answer took too long";
+                else if (r < 0) why = "the download broke off";
                 else if (j->bad || j->depth != 0) why = "GitHub's answer didn't parse";
                 free(j);
             }
@@ -549,6 +548,8 @@ static void do_download(void) {
     mbedtls_sha256_init(&sha);
     if (!found) {
         why = "that file isn't in the last check";
+    } else if (url_scheme(c.a.url) != URL_HTTPS) {  // before the image store is touched; redirects are checked in gh_open
+        why = "the release's download address isn't https";
     } else if ((why = ncpflash_upload_begin(c.a.size, c.a.name)) == NULL) {
         begun = true;
         int status;
@@ -565,7 +566,12 @@ static void do_download(void) {
         if (!why) {
             mbedtls_sha256_starts(&sha, 0);
             uint32_t got = 0;
+            int64_t t0 = esp_timer_get_time();
             while (!why && got < c.a.size) {
+                if (esp_timer_get_time() - t0 > DOWNLOAD_DEADLINE_US) {
+                    why = "the download took too long";
+                    break;
+                }
                 int r = esp_http_client_read(h, (char *)buf, 4096);
                 if (r <= 0) {
                     why = "the download broke off";
@@ -601,8 +607,12 @@ static void do_download(void) {
     s.dl = why ? DL_FAILED : DL_DONE;
     if (why) strlcpy(s.dl_error, why, sizeof(s.dl_error));
     xSemaphoreGive(s_lock);
+    // Assets uploaded before GitHub published digests (mid-2025: Z-Stack 20240710, custom repos' older builds) have none:
+    // refusing them would gain little, since the digest comes from the same https API the file does. They still come
+    // over https with the release's size and are checked as an upload is; the log says no SHA-256 was compared.
     if (why) stats_event(EV_WARN, "Radio %d: firmware download failed: %s", s.radio + 1, why);
-    else stats_event(EV_INFO, "Radio %d: firmware %s downloaded (SHA-256 checked): ready to flash", s.radio + 1, s_want);
+    else stats_event(EV_INFO, "Radio %d: firmware %s downloaded (%s): ready to flash", s.radio + 1, s_want,
+                     found && c.a.sha256[0] ? "SHA-256 checked" : "GitHub publishes no SHA-256 for it");
 }
 
 // ---------------------------------------------------------------- task + API

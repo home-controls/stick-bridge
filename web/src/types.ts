@@ -385,7 +385,8 @@ export interface DongleModel {
     downloaded?: boolean;
 }
 
-/** GET /api/dongle: the picked radio's stick firmware (an image stored on the bridge, flashed on request). */
+/** GET /api/dongle: the picked radio's stick firmware (an image stored on the bridge, flashed on request).
+ *  POST /api/dongle?radio=n picks the radio and answers the same (2.3.4; GET ?radio=n before). */
 export interface DongleFw {
     catalog?: FwCatalog;
     max_size: number;

@@ -797,9 +797,9 @@ MODELS = [
 
 
 async def dongle_get(r):
-    bad = pick_radio(r)
-    if bad:
-        return bad
+    if "radio" in r.query:  # picking is a POST (2.3.4)
+        return web.json_response({"error": "Radios are picked with a POST now: reload the page"}, status=400)
+    pick_radio(r)  # no ?radio: refreshes the picked radio's state
     f = DFW["flash"]
     if f["state"] == "running":  # walk through the steps in about 25 s
         t = time.time() - FLASH_T0[0]
@@ -829,6 +829,15 @@ async def dongle_get(r):
             DFW["busy"] = False
             DFW["z2m_connected"] = True
     return dfw_answer()
+
+
+async def dongle_pick(r):
+    if "radio" not in r.query:
+        return web.json_response({"error": "radio missing"}, status=400)
+    bad = pick_radio(r)
+    if bad:
+        return bad
+    return await dongle_get(r.clone(rel_url=r.rel_url.with_query({})))
 
 
 async def dongle_image(r):
@@ -969,6 +978,7 @@ async def sd_toggle(_r):
 
 app = web.Application(client_max_size=4 * 1024 * 1024)
 app.router.add_get("/api/dongle", dongle_get)
+app.router.add_post("/api/dongle", dongle_pick)
 app.router.add_get("/api/dongles", answer(lambda: MODELS))
 app.router.add_post("/api/dongle/firmware/check", fw_check)
 app.router.add_post("/api/dongle/firmware/download", fw_download)
