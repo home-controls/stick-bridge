@@ -2,6 +2,7 @@
 #include "tasks.h"
 
 #include "auth_core.h"
+#include "webmon_core.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1978,43 +1979,24 @@ bool web_running(void) { return s_web_running; }
 // ---------------------------------------------------------------- stalled connections
 // esp_http_server reads a request's headers in one go on its only task, each recv waiting up to recv_wait_timeout:
 // a client sending a header byte every few seconds would hold every other page (and Zigbee Studio) for an hour.
-// Every socket is tracked from accept to close; one that has sat outside a handler for STALL_US (headers never
-// finished, or an idle keep-alive) is first sent a FIN: a browser closes its end, the server's recv reads the end of
-// the stream and the session goes. One still there FIN_GRACE_US later is cut off with SHUT_RDWR, which ends the
-// server's recv at once. Browsers often notice a FIN only when they next look at the socket, so a page's idle
-// keep-alives regularly reach that cut, and esp_http_server warns "httpd_sock_err: error in recv : 128" for each:
-// a few per visit, all routine. Its httpd_txrx tag is therefore kept to errors (web_start); a request cut off
+// Every socket is tracked from accept to close by webmon_core.c's rules: one that has sat outside a handler too long
+// (headers never finished, or an idle keep-alive) is first sent a FIN: a browser closes its end, the server's recv
+// reads the end of the stream and the session goes. One still there after the grace is cut off with SHUT_RDWR, which
+// ends the server's recv at once. Browsers often notice a FIN only when they next look at the socket, so a page's
+// idle keep-alives regularly reach that cut, and esp_http_server warns "httpd_sock_err: error in recv : 128" for
+// each: a few per visit, all routine. Its httpd_txrx tag is therefore kept to errors (web_start); a request cut off
 // inside a handler, the case that matters, gets a warning of our own. close_fn takes the same lock before closing,
 // so a socket number is never shut down after it was handed to someone else.
-#define STALL_US (20 * 1000 * 1000LL)
-#define FIN_GRACE_US (5 * 1000 * 1000LL)
 #define MON_SLOTS CONFIG_LWIP_MAX_SOCKETS
-#define BUSY_CAP_US (30 * 1000 * 1000LL)        // a request in a handler: a slow reader can't hold the server longer
-#define BUSY_CAP_LONG_US (900 * 1000 * 1000LL)  // uploads, log downloads, formatting a card (mon_allow_long)
-typedef struct {
-    int fd;           // -1 = free
-    int64_t last_us;  // accept, or the end of its last request
-    int64_t busy_us;  // when its current handler started
-    bool busy;        // inside a handler
-    bool long_ok;     // this handler may run up to BUSY_CAP_LONG_US
-    bool shut;        // cut off (SHUT_RDWR)
-    int64_t fin_us;   // when it was sent a FIN for sitting idle (0 = not yet)
-} mon_t;
-static mon_t s_mon[MON_SLOTS];
-static portMUX_TYPE s_mon_mux = portMUX_INITIALIZER_UNLOCKED;
-static SemaphoreHandle_t s_mon_lock;  // held around shutdown() and close()
-
-static mon_t *mon_find(int fd) {
-    for (int i = 0; i < MON_SLOTS; i++)
-        if (s_mon[i].fd == fd) return &s_mon[i];
-    return NULL;
-}
+static wm_slot_t s_mon[MON_SLOTS];
+static portMUX_TYPE s_mon_mux = portMUX_INITIALIZER_UNLOCKED;  // around every wm_*() call
+static SemaphoreHandle_t s_mon_lock;                          // held around shutdown() and close()
 
 static esp_err_t mon_open(httpd_handle_t hd, int fd) {
     (void)hd;
+    int64_t now = esp_timer_get_time();
     portENTER_CRITICAL(&s_mon_mux);
-    mon_t *m = mon_find(-1);
-    if (m) *m = (mon_t){.fd = fd, .last_us = esp_timer_get_time()};
+    wm_open(s_mon, MON_SLOTS, fd, now);
     portEXIT_CRITICAL(&s_mon_mux);
     return ESP_OK;
 }
@@ -2023,57 +2005,30 @@ static void mon_close(httpd_handle_t hd, int fd) {
     (void)hd;
     xSemaphoreTake(s_mon_lock, portMAX_DELAY);
     portENTER_CRITICAL(&s_mon_mux);
-    mon_t *m = mon_find(fd);
-    if (m) m->fd = -1;
+    wm_close(s_mon, MON_SLOTS, fd);
     portEXIT_CRITICAL(&s_mon_mux);
     close(fd);
     xSemaphoreGive(s_mon_lock);
 }
 
-static void mon_mark(int fd, bool busy) {
-    int64_t now = esp_timer_get_time();
-    portENTER_CRITICAL(&s_mon_mux);
-    mon_t *m = mon_find(fd);
-    if (m) {
-        m->busy = busy;
-        m->long_ok = false;
-        m->last_us = now;
-        if (busy) m->busy_us = now;
-    }
-    portEXIT_CRITICAL(&s_mon_mux);
-}
-
-// mon_mark(fd, true) for a socket that can still answer. false, and nothing marked, when the monitor already sent it a
-// FIN for sitting idle: a request that crossed the FIN can't be answered, and a browser retries a keep-alive request
-// that got no answer on a new connection, so running it here could run a POST twice. One critical section, so the
-// monitor can't send the FIN between the check and the mark (it never sends one to a busy socket).
-static bool mon_begin(int fd) {
-    int64_t now = esp_timer_get_time();
-    portENTER_CRITICAL(&s_mon_mux);
-    mon_t *m = mon_find(fd);
-    bool fin = m && m->fin_us;
-    if (m && !fin) {
-        m->busy = true;
-        m->long_ok = false;
-        m->last_us = m->busy_us = now;
-    }
-    portEXIT_CRITICAL(&s_mon_mux);
-    return !fin;
-}
-
 static void mon_allow_long(httpd_req_t *req) {
     int fd = httpd_req_to_sockfd(req);
     portENTER_CRITICAL(&s_mon_mux);
-    mon_t *m = mon_find(fd);
-    if (m) m->long_ok = true;
+    wm_allow_long(s_mon, MON_SLOTS, fd);
     portEXIT_CRITICAL(&s_mon_mux);
 }
 
 // Every route goes through here (the real handler is the route's user_ctx).
-#define PURGE_US (5 * 1000 * 1000LL)
 static esp_err_t dispatch(httpd_req_t *req) {
     int fd = httpd_req_to_sockfd(req);
-    if (!mon_begin(fd)) return ESP_FAIL;  // the server closes the socket without running the handler
+    // A request that crossed the monitor's FIN is refused: its reply can't reach the client, which retries it on a
+    // new connection (a POST would run twice). Checked and marked busy in one critical section, so the monitor can't
+    // send the FIN in between (it never sends one to a busy socket).
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_mon_mux);
+    bool run = wm_begin(s_mon, MON_SLOTS, fd, now);
+    portEXIT_CRITICAL(&s_mon_mux);
+    if (!run) return ESP_FAIL;  // the server closes the socket without running the handler
     s_body_read = false;
     esp_err_t e;
     // A page another site rebinds to the bridge's address is the browser's own site to the browser, so it could read the
@@ -2086,15 +2041,12 @@ static esp_err_t dispatch(httpd_req_t *req) {
     } else {
         e = ((esp_err_t (*)(httpd_req_t *))req->user_ctx)(req);
     }
-    mon_mark(fd, false);
     // A body the handler didn't take (refused before reading: no login, too big, wrong host) is read and dropped by the
-    // server after this. A real client's is already here and goes at once; a dripped one gets 5 s, then the monitor.
-    if (req->content_len > 0 && !s_body_read) {
-        portENTER_CRITICAL(&s_mon_mux);
-        mon_t *m = mon_find(fd);
-        if (m) m->last_us = esp_timer_get_time() - STALL_US + PURGE_US;
-        portEXIT_CRITICAL(&s_mon_mux);
-    }
+    // server after this: wm_end() gives it a shorter wait.
+    now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_mon_mux);
+    wm_end(s_mon, MON_SLOTS, fd, now, req->content_len > 0 && !s_body_read);
+    portEXIT_CRITICAL(&s_mon_mux);
     return e;
 }
 
@@ -2106,22 +2058,11 @@ static void mon_task(void *arg) {
         xSemaphoreTake(s_mon_lock, portMAX_DELAY);
         for (int i = 0; i < MON_SLOTS; i++) {
             portENTER_CRITICAL(&s_mon_mux);
-            mon_t m = s_mon[i];
-            int how = -1;
-            if (m.fd >= 0 && !m.shut) {
-                if (m.busy) {  // a FIN would cut the handler's reply short: a handler past its cap is cut off outright
-                    if (now - m.busy_us > (m.long_ok ? BUSY_CAP_LONG_US : BUSY_CAP_US)) how = SHUT_RDWR;
-                } else if (m.fin_us) {
-                    if (now - m.fin_us > FIN_GRACE_US) how = SHUT_RDWR;
-                } else if (now - m.last_us > STALL_US) {
-                    how = SHUT_WR;
-                }
-                if (how == SHUT_RDWR) s_mon[i].shut = true;
-                if (how == SHUT_WR) s_mon[i].fin_us = now;
-            }
+            wm_slot_t m = s_mon[i];
+            wm_action_t a = wm_tick(&s_mon[i], now);
             portEXIT_CRITICAL(&s_mon_mux);
-            if (how >= 0) shutdown(m.fd, how);  // the server sees the end and closes it (through mon_close)
-            if (how == SHUT_RDWR && m.busy)
+            if (a != WM_NONE) shutdown(m.fd, a == WM_FIN ? SHUT_WR : SHUT_RDWR);  // the server sees the end and closes it
+            if (a == WM_CUT && m.busy)
                 ESP_LOGW(TAG, "Cut off a request still running after %lld s (a client that stopped reading or sending)",
                          (long long)((now - m.busy_us) / 1000000));
         }
@@ -2132,7 +2073,7 @@ static void mon_task(void *arg) {
 void web_start(void) {
     s_sess_lock = xSemaphoreCreateMutex();
     s_mon_lock = xSemaphoreCreateMutex();
-    for (int i = 0; i < MON_SLOTS; i++) s_mon[i].fd = -1;
+    wm_init(s_mon, MON_SLOTS);
     sessions_load();
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_uri_handlers = 48;
