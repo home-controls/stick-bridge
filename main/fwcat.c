@@ -18,6 +18,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "fwcat_core.h"
+#include "http_cutoff.h"
 #include "url_core.h"
 #include "mbedtls/sha256.h"
 #include "ncpflash.h"
@@ -32,8 +33,8 @@ static const char *TAG = "fwcat";
 #define AUTO_FIRST_S 120      // first automatic check after boot
 #define AUTO_EVERY_S 86400    // then daily (the API allows 60 unauthenticated requests per hour)
 #define REUSE_S 600           // another radio's identical check younger than this is reused
-// A whole download or releases list, however slowly the server drips it (each read also times out after 20 s): the
-// image store stays taken until the download ends.
+// A whole request, redirects included, however slowly the server drips it (http_cutoff.c): the image store stays
+// taken until a download ends, and the task does nothing else meanwhile.
 #define DOWNLOAD_DEADLINE_US (300 * 1000000LL)
 #define LIST_DEADLINE_US (60 * 1000000LL)
 #define NOTIFY_CHECK BIT0
@@ -98,7 +99,8 @@ static esp_err_t on_http_event(esp_http_client_event_t *e) {
     return ESP_OK;
 }
 
-static esp_http_client_handle_t gh_open(const char *url, bool api, int *status, int64_t *len, const char **why) {
+// co (or NULL): the request's deadline; it watches the connection returned, so unwatch it before the cleanup.
+static esp_http_client_handle_t gh_open(const char *url, bool api, http_cutoff_t *co, int *status, int64_t *len, const char **why) {
     char *next = malloc(URL_MAX);
     location_t loc = {.buf = malloc(URL_MAX), .cap = URL_MAX};
     if (!next || !loc.buf) {
@@ -112,6 +114,10 @@ static esp_http_client_handle_t gh_open(const char *url, bool api, int *status, 
     *len = -1;
     esp_http_client_handle_t ret = NULL;
     for (int hop = 0;; hop++) {
+        if (http_cutoff_late(co)) {
+            *why = "the server took too long";
+            break;
+        }
         esp_http_client_config_t cfg = {
             .url = next,
             .timeout_ms = 20000,
@@ -136,10 +142,11 @@ static esp_http_client_handle_t gh_open(const char *url, bool api, int *status, 
         if (esp_http_client_open(c, 0) != ESP_OK) {
             *why = "can't connect";
         } else {
+            http_cutoff_watch(co, c);
             *len = esp_http_client_fetch_headers(c);
             *status = esp_http_client_get_status_code(c);
             bool redirect = *status == 301 || *status == 302 || *status == 303 || *status == 307 || *status == 308;
-            if (*status == 0 || *len < -1) *why = "no answer";
+            if (*status == 0 || *len < -1) *why = http_cutoff_late(co) ? "the server took too long" : "no answer";
             else if (!redirect) {
                 // the caller reads the body with this client: the handler must not keep pointing at loc, whose buffer
                 // is freed below (chunked trailers go through the header callback too)
@@ -152,10 +159,12 @@ static esp_http_client_handle_t gh_open(const char *url, bool api, int *status, 
             else if (url_scheme(next) != URL_HTTPS)
                 *why = "redirected to a plain http address";  // downloads stay https all the way
             else {
+                http_cutoff_unwatch(co);
                 esp_http_client_cleanup(c);
                 continue;
             }
         }
+        http_cutoff_unwatch(co);
         esp_http_client_cleanup(c);
         break;
     }
@@ -177,13 +186,17 @@ static void log_error_body(esp_http_client_handle_t c, int status, const char *u
     ESP_LOGW(TAG, "%.48s answered HTTP %d: %s", h ? h + 3 : url, status, eb);
 }
 
-static esp_http_client_handle_t gh_open_retry(const char *url, bool api, int *status, int64_t *len, const char **why) {
+static esp_http_client_handle_t gh_open_retry(const char *url, bool api, http_cutoff_t *co, int *status, int64_t *len,
+                                              const char **why) {
     for (int attempt = 0;; attempt++) {
-        esp_http_client_handle_t c = gh_open(url, api, status, len, why);
+        esp_http_client_handle_t c = gh_open(url, api, co, status, len, why);
         bool server_trouble = !c || *status >= 500;
         if (c && *status >= 400) log_error_body(c, *status, url);
-        if (!server_trouble || attempt >= 1) return c;
-        if (c) esp_http_client_cleanup(c);
+        if (!server_trouble || attempt >= 1 || http_cutoff_late(co)) return c;
+        if (c) {
+            http_cutoff_unwatch(co);
+            esp_http_client_cleanup(c);
+        }
         ESP_LOGW(TAG, "%s: trying once more in 2 s", c ? "server error" : *why ? *why : "no connection");
         vTaskDelay(pdMS_TO_TICKS(2000));
     }
@@ -283,21 +296,25 @@ static void db_refresh(void) {
     int64_t len;
     const char *why = NULL;
     char whybuf[40];
-    esp_http_client_handle_t c = gh_open_retry(url, false, &status, &len, &why);
+    http_cutoff_t co;
+    http_cutoff_start(&co, LIST_DEADLINE_US);
+    esp_http_client_handle_t c = gh_open_retry(url, false, &co, &status, &len, &why);
     char *body = NULL;
     if (c && status == 200) {
         body = heap_caps_malloc(DB_MAX + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!body) body = malloc(DB_MAX + 1);
-        int got = 0, r;
+        int got = 0, r = 0;
         while (body && got < DB_MAX && (r = esp_http_client_read(c, body + got, DB_MAX - got)) > 0) got += r;
         if (body) body[got] = 0;
         if (body && got >= DB_MAX) why = "dongles.json is too big";
+        else if (r < 0 && http_cutoff_late(&co)) why = "dongles.json took too long";
     } else if (c && status == 404) {
         why = "none published";
     } else if (c) {
         snprintf(whybuf, sizeof(whybuf), "the server answered %d", status);
         why = whybuf;
     }
+    http_cutoff_unwatch(&co);
     if (c) esp_http_client_cleanup(c);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_db_up = stats_uptime_s();
@@ -441,6 +458,8 @@ static void do_check(int radio) {
     if (reused) return;
 
     const char *why = NULL;
+    http_cutoff_t co;
+    http_cutoff_start(&co, LIST_DEADLINE_US);
     scan_t *sc = calloc(1, sizeof(*sc));
     char *buf = malloc(4096);
     esp_http_client_handle_t c = NULL;
@@ -470,7 +489,7 @@ static void do_check(int radio) {
         }
         int status;
         int64_t len;
-        c = gh_open_retry(url, true, &status, &len, &why);
+        c = gh_open_retry(url, true, &co, &status, &len, &why);
         if (c && status != 200) {
             set_error(R->error, sizeof(R->error), "GitHub answered %d%s", status,
                       status == 403 || status == 429 ? " (rate limited: try again in an hour)" : status == 404 ? " (no such repo or no releases)" : "");
@@ -482,12 +501,10 @@ static void do_check(int radio) {
                 fc_json_init(j, on_asset, sc);
                 int r = 0;
                 bool late = false;
-                int64_t t0 = esp_timer_get_time();
-                while (!late && (r = esp_http_client_read(c, buf, 4096)) > 0) {
+                // Checked before each read: a list that ends in time is never called late.
+                while (!(late = http_cutoff_late(&co)) && (r = esp_http_client_read(c, buf, 4096)) > 0)
                     fc_json_feed(j, buf, (size_t)r);
-                    late = esp_timer_get_time() - t0 > LIST_DEADLINE_US;
-                }
-                if (late) why = "GitHub's answer took too long";
+                if (late || (r < 0 && http_cutoff_late(&co))) why = "GitHub's answer took too long";
                 else if (r < 0) why = "the download broke off";
                 else if (j->bad || j->depth != 0) why = "GitHub's answer didn't parse";
                 free(j);
@@ -495,6 +512,7 @@ static void do_check(int radio) {
         }
     }
     if (why) set_error(R->error, sizeof(R->error), "%s", why);
+    http_cutoff_unwatch(&co);
     if (c) esp_http_client_cleanup(c);
     if (sc) {
         qsort(sc->c, sc->n, sizeof(cand_t), cmp_cand);
@@ -542,6 +560,8 @@ static void do_download(void) {
     const char *why = NULL;
     char whybuf[112] = "";
     bool begun = false;
+    http_cutoff_t co;
+    http_cutoff_start(&co, DOWNLOAD_DEADLINE_US);
     esp_http_client_handle_t h = NULL;
     uint8_t *buf = NULL;
     mbedtls_sha256_context sha;
@@ -554,7 +574,7 @@ static void do_download(void) {
         begun = true;
         int status;
         int64_t len;
-        h = gh_open_retry(c.a.url, false, &status, &len, &why);
+        h = gh_open_retry(c.a.url, false, &co, &status, &len, &why);
         if (h && status != 200) {
             snprintf(whybuf, sizeof(whybuf), "GitHub answered %d for the file", status);
             why = whybuf;
@@ -566,15 +586,14 @@ static void do_download(void) {
         if (!why) {
             mbedtls_sha256_starts(&sha, 0);
             uint32_t got = 0;
-            int64_t t0 = esp_timer_get_time();
             while (!why && got < c.a.size) {
-                if (esp_timer_get_time() - t0 > DOWNLOAD_DEADLINE_US) {
+                if (http_cutoff_late(&co)) {
                     why = "the download took too long";
                     break;
                 }
                 int r = esp_http_client_read(h, (char *)buf, 4096);
                 if (r <= 0) {
-                    why = "the download broke off";
+                    why = http_cutoff_late(&co) ? "the download took too long" : "the download broke off";
                     break;
                 }
                 mbedtls_sha256_update(&sha, buf, (size_t)r);
@@ -602,6 +621,7 @@ static void do_download(void) {
     }
     mbedtls_sha256_free(&sha);
     free(buf);
+    http_cutoff_unwatch(&co);
     if (h) esp_http_client_cleanup(h);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s.dl = why ? DL_FAILED : DL_DONE;
