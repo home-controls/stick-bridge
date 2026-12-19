@@ -206,6 +206,13 @@ class Server:
             mf=("json", manifest(v(23), img(23), "img/i.bin")),
             image=("drip", img(23)),
         )
+        add(  # under the 15 s read timeout, inside one 4 KB read: only the deadline's socket cut-off ends it (2.3.4)
+            "server trickles a byte every 10 s",
+            [r"failed: the download took too long"],
+            timeout=90,
+            mf=("json", manifest(v(24), img(24), "img/i.bin")),
+            image=("trickle", img(24)),
+        )
         add(
             "power cut mid-download",
             [r"App version: +" + re.escape(BASE_VER), r"Release on git"],
@@ -278,7 +285,7 @@ class Server:
         if kind == "ok":
             return web.Response(body=arg, content_type="application/octet-stream")
         r = web.StreamResponse()
-        if kind in ("cut", "stall", "drip", "powercut"):
+        if kind in ("cut", "stall", "drip", "trickle", "powercut"):
             r.content_length = len(arg)
         else:
             r.enable_chunked_encoding()
@@ -301,6 +308,11 @@ class Server:
                 for i in range(0, len(arg), 1024):
                     await r.write(arg[i : i + 1024])
                     await asyncio.sleep(0.5)
+                return r
+            if kind == "trickle":
+                for b in arg:
+                    await r.write(bytes([b]))
+                    await asyncio.sleep(10)
                 return r
             if kind == "powercut":
                 for i in range(0, len(arg), 4096):
