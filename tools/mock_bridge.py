@@ -536,6 +536,7 @@ async def update_get(_r):
         {
             "train": train,
             "latest_prerelease": pre,
+            "newer": UPD["state"] == "available",
             "source": sim.cfg["update_url"]
             if train == "custom"
             else (

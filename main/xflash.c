@@ -68,10 +68,17 @@ static xf_progress_fn s_progress;
 
 static int io_read(void *ctx, uint8_t *buf, size_t max, uint32_t timeout_ms) {
     (void)ctx;
-    if (!dongle_fl_ready()) return -1;
-    size_t n = xStreamBufferReceive(dongle_claim_rx(), buf, max, pdMS_TO_TICKS(timeout_ms));
-    if (n == 0 && !dongle_fl_ready()) return -1;
-    return (int)n;
+    // In short waits: a stick that resets may leave the bus and be back within one long one (a ConBee II takes 1-3 s, its
+    // commit is waited for up to 60 s), and the core must hear that it left, not that it said nothing.
+    int64_t end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    for (;;) {
+        if (!dongle_fl_ready()) return -1;
+        int64_t left = (end - esp_timer_get_time() + 999) / 1000;
+        uint32_t ms = left <= 0 ? 0 : left < 50 ? (uint32_t)left : 50;
+        size_t n = xStreamBufferReceive(dongle_claim_rx(), buf, max, pdMS_TO_TICKS(ms));
+        if (n) return (int)n;
+        if (left <= 50) return dongle_fl_ready() ? 0 : -1;
+    }
 }
 static int io_write(void *ctx, const uint8_t *buf, size_t len) {
     (void)ctx;

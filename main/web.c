@@ -499,6 +499,7 @@ static void reboot_now(void *arg) {
 // Restarts in ms (the answer goes out first), recording why and who asked (restart_requested).
 static void schedule_reboot(int ms, const char *why) {
     static esp_timer_handle_t t;
+    fw_write_lock();  // no stick flash or install may start now (already held after an upload)
     strlcpy(s_reboot_why, why, sizeof(s_reboot_why));
     if (t == NULL) {
         const esp_timer_create_args_t a = {.callback = reboot_now, .name = "reboot"};
@@ -1365,7 +1366,13 @@ static esp_err_t h_config_post(httpd_req_t *req) {
         }
         stats_event(EV_INFO, "Hardware flow control (CTS) %s", c.hw_flow ? "on" : "off");
     }
-    if (settings_save(&c, &reboot, err, sizeof(err)) != ESP_OK) return send_error(req, "400 Bad Request", err);
+    if (settings_save(&c, &reboot, err, sizeof(err)) != ESP_OK) {
+        if (c.hw_flow != old.hw_flow) {  // nothing was saved: put back what was applied above
+            char ignore[96];
+            dongle_set_hw_flow(old.hw_flow, ignore, sizeof(ignore));
+        }
+        return send_error(req, "400 Bad Request", err);
+    }
     bridge_settings_t now;
     settings_get(&now);  // what was saved (a radio a stick took meanwhile kept its own link)
     if (c.tx_chunk != old.tx_chunk || c.tx_gap_us != old.tx_gap_us || c.xoff_honor != old.xoff_honor ||
@@ -1384,8 +1391,9 @@ static esp_err_t h_config_post(httpd_req_t *req) {
             stats_event(EV_INFO, "Radio %d set: %s, %s, TCP %u, %lu baud", i + 1, n->name[0] ? n->name : radio_role_name(n->role),
                         radio_role_name(n->role), n->tcp_port, (unsigned long)n->baud);
         if (d & RL_BAUD) {
-            if (dx_set_link_baud(dongle_at(i), n->baud) == ESP_OK && dx_ready(dongle_at(i)))
-                bridge_kick_radio(i, "the radio's baud rate changed");
+            // also when the stick didn't take it at once: it is reopened at the new baud then
+            dx_set_link_baud(dongle_at(i), n->baud);
+            bridge_kick_radio(i, "the radio's baud rate changed");
         }
         if (d & RL_ROLE) fwcat_forget(i);
         if (d & RL_ALLOW) {
@@ -1587,8 +1595,8 @@ static esp_err_t h_ota(httpd_req_t *req) {
             fail = "could not select the new firmware";
     }
     if (begun) esp_ota_abort(oh);
-    fw_write_unlock();
     if (fail) {
+        fw_write_unlock();  // kept when it worked: a second upload would overwrite the slot the restart boots
         stats_event(EV_ERROR, "Firmware upload failed: %s", fail);
         return send_error(req, "400 Bad Request", fail);
     }
@@ -1884,8 +1892,9 @@ static esp_err_t h_metrics(httpd_req_t *req) {
     char *b = malloc(cap);
     if (!b) return httpd_resp_send_500(req);
     int n = 0;
-    // n never passes cap: a snprintf that doesn't fit is cut off and the rest are skipped
-#define M(name, type, val) if (n < cap) n += snprintf(b + n, cap - n, "# TYPE zbbridge_" name " " type "\nzbbridge_" name " %.6g\n", (double)(val))
+    // n never passes cap: a snprintf that doesn't fit is cut off and the rest are skipped. 12 digits: with 6 a counter
+    // past a million moves in steps (bytes, uptime after 11 days), and so does every rate() made from it.
+#define M(name, type, val) if (n < cap) n += snprintf(b + n, cap - n, "# TYPE zbbridge_" name " " type "\nzbbridge_" name " %.12g\n", (double)(val))
     M("uptime_seconds", "gauge", stats_uptime_s());
     M("health_score", "gauge", health);
     M("eth_link", "gauge", g.eth_link);
@@ -1936,7 +1945,7 @@ static esp_err_t h_metrics(httpd_req_t *req) {
 #define R(name, type, field)                                                                \
     if (n < cap) n += snprintf(b + n, cap - n, "# TYPE zbbridge_radio_" name " " type "\n"); \
     for (int i = 0; i < RADIO_MAX && n < cap; i++)                                           \
-        n += snprintf(b + n, cap - n, "zbbridge_radio_" name "{radio=\"%d\"} %.6g\n", i + 1, (double)(rs[i].field));
+        n += snprintf(b + n, cap - n, "zbbridge_radio_" name "{radio=\"%d\"} %.12g\n", i + 1, (double)(rs[i].field));
     R("stick_connected", "gauge", open)
     R("client_connected", "gauge", client_connected)
     R("bytes_from_stick_total", "counter", bytes_in)

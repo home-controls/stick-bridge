@@ -4,7 +4,7 @@ Each version's notes are what the bridge shows before installing it, so keep the
 
 ## 2.3.4
 
-Robustness fixes: a request that reaches a connection the bridge is closing is dropped instead of run (a browser's retry could run it twice). Redirects to "//host/path" or "HTTPS://" addresses work. Stick firmware downloads must be https and say when GitHub published no SHA-256. Downloads give up after 5 minutes, also from a server that sends a byte at a time. An update address too long to fit is refused instead of cut short. Picking a stick on System no longer happens through a page read.
+Sticks: after a hub glitch a stick gets its own radio back, not a free one; an update can't restart the bridge in the middle of a stick flash; a refused TI flash no longer leaves the stick dead; statistics are right for EmberZNet 7.4. No more restarts every 10 minutes when the gateway ignores pings. Dashboard: saves only what you changed, notices restarts. Requests on closing connections aren't run twice; stick firmware downloads must be https; slow downloads stop after 5 minutes.
 
 ## 2.3.3
 

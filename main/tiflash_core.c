@@ -593,7 +593,7 @@ static int device_crc(const tf_io_t *io, tf_result_t *r, uint32_t len, uint32_t 
 
 // ---------------------------------------------------------------- the job
 
-bool tf_flash(const tf_io_t *io, const tf_opts_t *o, tf_result_t *r, char *err, size_t el) {
+static bool flash_job(const tf_io_t *io, const tf_opts_t *o, tf_result_t *r, char *err, size_t el) {
     memset(r, 0, sizeof(*r));
     err[0] = 0;
     uint32_t len = o->image_len;
@@ -722,7 +722,10 @@ bool tf_flash(const tf_io_t *io, const tf_opts_t *o, tf_result_t *r, char *err, 
     if (o->no_reset) return true;
     progress(io, "reset", 0, 0);
     st = command(io, r, CMD_RESET, NULL, 0, T_ACK, NULL, 0, false);
-    if (st != RET_SUCCESS) {
+    // No answer is what a lost ACK looks like too: the chip restarts right after sending it, so asking again gets
+    // silence. The flash is verified by then, so that isn't a failure.
+    if (st == E_NOANSWER) logf_(io, "No ACK for the RESET (it may have been lost as the chip restarted)");
+    else if (st != RET_SUCCESS) {
         seterr(err, el, "Written and verified, but the bootloader didn't take RESET (%s): unplug and replug the stick",
                status_name(st));
         return false;
@@ -730,4 +733,15 @@ bool tf_flash(const tf_io_t *io, const tf_opts_t *o, tf_result_t *r, char *err, 
     r->reset_sent = true;
     logf_(io, "Reset: the new firmware is starting");
     return true;
+}
+
+bool tf_flash(const tf_io_t *io, const tf_opts_t *o, tf_result_t *r, char *err, size_t el) {
+    if (flash_job(io, o, r, err, el)) return true;
+    // Refused with the bootloader in sync and nothing erased (another board's firmware, a chip of another size): the old
+    // firmware is whole, but the ROM bootloader waits there until it is told to restart.
+    if (r->entered && !r->erased && !o->no_reset) {
+        if (command(io, r, CMD_RESET, NULL, 0, T_ACK, NULL, 0, false) == RET_SUCCESS) logf_(io, "Reset: the previous firmware is starting again");
+        else logf_(io, "The bootloader didn't take RESET: unplug and replug the stick if it stays silent");
+    }
+    return false;
 }

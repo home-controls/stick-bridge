@@ -48,6 +48,10 @@ typedef struct {
     char kick_why[64];
     oq_t oq;            // stick -> client bytes not sent yet (under send_lock)
     bool stall_logged;  // the current stall was logged (under send_lock)
+    // Why the tx task gave up on this client, for the rx task to drop it; NULL = fine. Set and cleared under send_lock
+    // along with `client`, so it never outlives the client it is about (a kick could, and dropped the one that had
+    // just reconnected).
+    const char *volatile gave_up;
     bool dongle_was_ready;
     bool warned_open;  // "anyone may connect" said once this start
     uint32_t last_refused_ip, last_refused_s;
@@ -176,6 +180,7 @@ static void drop_client(link_t *l, const char *why) {
     close(fd);
     oq_reset(&l->oq, esp_timer_get_time());
     l->stall_logged = false;
+    l->gave_up = NULL;
     xSemaphoreGive(l->send_lock);
     char ip[16], dur[24];
     stats_lock();
@@ -387,6 +392,8 @@ static void rx_task(void *arg) {
             l->kick = false;
             if (l->client >= 0) drop_client(l, l->kick_why);
         }
+        const char *gave_up = l->gave_up;
+        if (gave_up && l->client >= 0) drop_client(l, gave_up);
         bool reopening;
         bool ready = dx_ready_state(l->d, &reopening);
         if (l->dongle_was_ready && !ready && !reopening && l->client >= 0)
@@ -459,10 +466,9 @@ static void flush_client(link_t *l, const uint8_t *b, size_t n) {
         l->stall_logged = false;
     }
     if (!give_up && oq_stuck(&l->oq, now, STALL_DROP_US)) give_up = "took no data for 20 s";
-    if (give_up && !l->kick) {
+    if (give_up && !l->gave_up) {
         ESP_LOGW(TAG, "Radio %d: client %s: dropping it", l->idx + 1, give_up);
-        strlcpy(l->kick_why, give_up, sizeof(l->kick_why));
-        l->kick = true;  // the receive task drops it (drop_client) on its next pass
+        l->gave_up = give_up;  // the receive task drops it (drop_client) on its next pass
     }
     xSemaphoreGive(l->send_lock);
 }

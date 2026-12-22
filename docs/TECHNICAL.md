@@ -39,7 +39,7 @@ starts with radio 1's); on its page set a static IP and the one host Zigbee2MQTT
 - Bridges bytes between one TCP client (the allowed Z2M host) and the dongle's CP2102N, set up the way
   Linux sets it up for Z2M (8N1, no flow control, DTR+RTS on). Replaces a stale connection from the same
   host, TCP keepalive, drops Z2M when the dongle goes away.
-- Decodes ASH + EZSP (v14+) passively in both directions: link errors (CRC/NAK/retransmit), EZSP command
+- Decodes ASH + EZSP (v14+, and the older message layouts of v13 and before) passively in both directions: link errors (CRC/NAK/retransmit), EZSP command
   round trip, messages in, deliveries ok/failed, per-device last-hop RSSI/LQI and delivery, route errors,
   joins/leaves, network up/down, coordinator firmware version. Layouts checked against zigbee-herdsman.
 - Dashboard (Preact + signals on the Home Controls UI kit): Overview, Devices,
@@ -144,7 +144,7 @@ repo's latest release; **Release candidates** reads the repo's 10 most recent re
 stream, `updtrain_core.c`) and takes the newest version with a `manifest.json`, pre-releases included;
 **Custom** reads the address you give. Default: Stable,
 `https://github.com/home-controls/stick-bridge/releases/latest/download/manifest.json`. It checks 15 s after boot
-and every 6 hours while automatic checks are on. A newer version shows an **Update** pill in the header and
+and every 6 hours while automatic checks are on (30 minutes after a check that failed). A newer version shows an **Update** pill in the header and
 an **Install** button on System. Installing streams the image over HTTPS (CA bundle) into the spare OTA
 slot, hashing as it goes, and only marks it bootable when the image header is ours (chip, project, the
 version the manifest names) and the size, **MD5** and **SHA-256** all match the manifest, the image passes its
@@ -327,8 +327,10 @@ each boot (number, firmware, reset reason), "Clock set", lines lost if the write
 - **Tasks**: the two bridge tasks and the dongle task check in with the task watchdog; one that stops for
   10 s reboots the board (`CONFIG_ESP_TASK_WDT_PANIC`).
 - **Memory**: free heap under 24 KB (or no 8 KB block) for 30 s restarts cleanly.
-- **Network**: no Zigbee2MQTT connected, link up, and neither the Z2M host (when it's a single address) nor
-  the gateway answers a ping for 10 minutes: restart. Never while Zigbee2MQTT is connected.
+- **Network** (`netwd_core.c`): no client connected, link up, and neither the Z2M host (when it's a single address) nor
+  the gateway answers a ping for 10 minutes: restart. Never while a client is connected or a stick is being flashed, and
+  only when one of them has answered since the bridge started (2.3.4): a gateway that ignores pings looks just like a
+  dead network, and the bridge restarted every 10 minutes for it.
 - **Sticks** (2.3.2, `stickwd_core.c`): a failed USB transfer makes the CDC driver stop reading that stick (it
   doesn't submit the transfer again), so its radio went deaf until a reboot. Now a USB error gets the stick reopened
   at once, and so does a stick that answered before but has been written to for 30 s without a reply. If that didn't
@@ -341,6 +343,11 @@ each boot (number, firmware, reset reason), "Clock set", lines lost if the write
   `reopen_seq` is odd while a reopen runs: the radio's task doesn't count that as the stick going away
   (`dx_ready_state`), the client's bytes wait in `dx_write`, and the stick's buffered bytes aren't flushed. A stick
   that doesn't open again drops its client ("didn't open again"); a J3 power cycle or a stick that leaves still does.
+- **Back before its radio was closed** (2.3.4, `radio_assign`): after a glitch on the hub a stick can enumerate again while
+  its old entry still holds its radio. It waits for that to be closed (`RA_WAIT`); before, it counted as a new stick and
+  took a free radio, on another port than its client's.
+- **One firmware job at a time** (2.3.4, `fw_write_lock`): installing the bridge's own firmware ends in a restart, so a
+  stick flash is refused meanwhile and the other way round. A stick with USB errors during its flash is reopened after it.
 - The reason survives the reboot (RTC memory): event log "Restarted by the watchdog: ...", `sys.watchdog` in
   `/api/status`, System page, and Zigbee Studio's adapter card.
 
@@ -358,6 +365,7 @@ each boot (number, firmware, reset reason), "Clock set", lines lost if the write
 | USB serial, dongle list, protocol detection (host) | `python test/host/test_usbser.py`: chip by VID:PID, CH340/FTDI baud divisors against Linux values, FTDI status stripping, catalogue matches for real USB strings, detection of ASH/ZNP/deCONZ/ZiGate/Spinel/Z-Wave frames and not of noise |
 | Radios (host) | `python test/host/test_radio.py`: `radio_core.c` built in WSL with ASan/UBSan: which radio a stick lands on (J3 alone, a hub added, every boot order, replug on another port, sticks without serials, duplicate serials, disabled radios, Forget), per-radio settings checks, the full-speed re-force rate limit; then a mutation check (each rule broken in a copy must fail the scenarios) |
 | Stick watchdog (host) | `python test/host/test_stickwd.py`: `stickwd_core.c` built in WSL with ASan/UBSan: a USB error reopens the stick, a power cycle and a restart only when the last step didn't help (never twice in one burst), silence from a stick that answered before, nothing for a stick that never answered or nobody writes to, the retry wait; then each rule broken on purpose must fail |
+| Network watchdog (host) | `python test/host/test_netwd.py`: `netwd_core.c` built in WSL with ASan/UBSan: no restart for a network that never answered a ping, the warning at 2 minutes and the restart at 10 for one that did, and what starts the count over |
 | Web server connection monitor (host) | `python test/host/test_webmon.py`: `webmon_core.c` built in WSL with ASan/UBSan: an idle connection's FIN after 20 s and cut-off 5 s later, never a FIN inside a handler, the 30 s and 900 s handler caps, a request that arrives after the FIN refused (a browser's retry would run a POST twice), an unread body's 5 s, slot reuse |
 | Redirects and update addresses (host) | `python test/host/test_url.py`: `url_core.c` built in WSL with ASan/UBSan: absolute, `//host`, `/path`, `?query` and relative references, scheme case, refused references, every buffer size around the result |
 | Radios dashboard (PC) | `MOCK_RADIOS=3 python tools/mock_bridge.py 18302` + `BRIDGE=http://127.0.0.1:18302 npm run dev` in `web/`: hub with three radios, a refused stick, Forget, per-radio settings |

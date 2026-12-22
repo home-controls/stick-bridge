@@ -149,19 +149,26 @@ bool settings_radio_is_set_up(int radio) {
     return v;
 }
 
-static void nvs_link(nvs_handle_t h, int i, const radio_link_t *r) {
+// Keeps the first error of several writes: each nvs_set_*() can fail on its own (flash full), and nvs_commit() after it
+// still says ESP_OK.
+static void keep_err(esp_err_t *first, esp_err_t e) {
+    if (*first == ESP_OK) *first = e;
+}
+
+static esp_err_t nvs_link(nvs_handle_t h, int i, const radio_link_t *r) {
     char k[16];
     snprintf(k, sizeof(k), "r%d_name", i);
-    nvs_set_str(h, k, r->name);
-    if (i == 0) return;  // the rest of radio 0 is the flat link
+    esp_err_t e = nvs_set_str(h, k, r->name);
+    if (i == 0) return e;  // the rest of radio 0 is the flat link
     snprintf(k, sizeof(k), "r%d_port", i);
-    nvs_set_u16(h, k, r->tcp_port);
+    keep_err(&e, nvs_set_u16(h, k, r->tcp_port));
     snprintf(k, sizeof(k), "r%d_allow", i);
-    nvs_set_str(h, k, r->allow);
+    keep_err(&e, nvs_set_str(h, k, r->allow));
     snprintf(k, sizeof(k), "r%d_baud", i);
-    nvs_set_u32(h, k, r->baud);
+    keep_err(&e, nvs_set_u32(h, k, r->baud));
     snprintf(k, sizeof(k), "r%d_role", i);
-    nvs_set_u8(h, k, r->role);
+    keep_err(&e, nvs_set_u8(h, k, r->role));
+    return e;
 }
 
 static void nvs_su(nvs_handle_t h, int i, bool su) {
@@ -577,32 +584,32 @@ esp_err_t settings_save(const bridge_settings_t *in_raw, bool *reboot_needed, ch
         xSemaphoreGive(s_wlock);
         return e;
     }
-    nvs_set_str(h, "hostname", in->hostname);
-    nvs_set_u8(h, "static", in->use_static ? 1 : 0);
-    nvs_set_u32(h, "ip", in->ip);
-    nvs_set_u32(h, "mask", in->mask);
-    nvs_set_u32(h, "gw", in->gw);
-    nvs_set_u32(h, "dns", in->dns);
-    nvs_set_str(h, "allow", in->allow);
-    nvs_set_u16(h, "port", in->tcp_port);
-    nvs_set_u32(h, "baud", in->baud);
-    nvs_set_u16(h, "tx_chunk", in->tx_chunk);
-    nvs_set_u16(h, "tx_gap", in->tx_gap_us);
-    nvs_set_u8(h, "xoff_on", in->xoff_honor ? 1 : 0);
-    nvs_set_u16(h, "xoff_max", in->xoff_max_ms);
-    nvs_set_u8(h, "hw_flow", in->hw_flow ? 1 : 0);
-    nvs_set_str(h, "fw_repo", in->fw_repo);
-    nvs_set_u8(h, "fw_pre", in->fw_prerelease ? 1 : 0);
-    nvs_set_u8(h, "role", in->role);
-    nvs_set_str(h, "upd_url", in->update_url);
-    nvs_set_u8(h, "upd_auto", in->update_auto ? 1 : 0);
-    nvs_set_u8(h, "upd_train", in->update_train);
-    nvs_set_u8(h, "usb_fs", in->usb_fs_only ? 1 : 0);
-    for (int i = 0; i < RADIO_MAX; i++) nvs_link(h, i, &in->radios[i]);
-    e = nvs_commit(h);
+    keep_err(&e, nvs_set_str(h, "hostname", in->hostname));
+    keep_err(&e, nvs_set_u8(h, "static", in->use_static ? 1 : 0));
+    keep_err(&e, nvs_set_u32(h, "ip", in->ip));
+    keep_err(&e, nvs_set_u32(h, "mask", in->mask));
+    keep_err(&e, nvs_set_u32(h, "gw", in->gw));
+    keep_err(&e, nvs_set_u32(h, "dns", in->dns));
+    keep_err(&e, nvs_set_str(h, "allow", in->allow));
+    keep_err(&e, nvs_set_u16(h, "port", in->tcp_port));
+    keep_err(&e, nvs_set_u32(h, "baud", in->baud));
+    keep_err(&e, nvs_set_u16(h, "tx_chunk", in->tx_chunk));
+    keep_err(&e, nvs_set_u16(h, "tx_gap", in->tx_gap_us));
+    keep_err(&e, nvs_set_u8(h, "xoff_on", in->xoff_honor ? 1 : 0));
+    keep_err(&e, nvs_set_u16(h, "xoff_max", in->xoff_max_ms));
+    keep_err(&e, nvs_set_u8(h, "hw_flow", in->hw_flow ? 1 : 0));
+    keep_err(&e, nvs_set_str(h, "fw_repo", in->fw_repo));
+    keep_err(&e, nvs_set_u8(h, "fw_pre", in->fw_prerelease ? 1 : 0));
+    keep_err(&e, nvs_set_u8(h, "role", in->role));
+    keep_err(&e, nvs_set_str(h, "upd_url", in->update_url));
+    keep_err(&e, nvs_set_u8(h, "upd_auto", in->update_auto ? 1 : 0));
+    keep_err(&e, nvs_set_u8(h, "upd_train", in->update_train));
+    keep_err(&e, nvs_set_u8(h, "usb_fs", in->usb_fs_only ? 1 : 0));
+    for (int i = 0; i < RADIO_MAX; i++) keep_err(&e, nvs_link(h, i, &in->radios[i]));
+    keep_err(&e, nvs_commit(h));
     nvs_close(h);
     if (e != ESP_OK) {
-        snprintf(err, err_len, "NVS commit failed: %s", esp_err_to_name(e));
+        snprintf(err, err_len, "Saving to flash failed: %s", esp_err_to_name(e));
         xSemaphoreGive(s_wlock);
         return e;
     }
@@ -666,8 +673,8 @@ esp_err_t settings_new_api_token(char *out) {
     nvs_handle_t h;
     esp_err_t e = nvs_open(NS, NVS_READWRITE, &h);
     if (e != ESP_OK) return e;
-    nvs_set_blob(h, "tok_hash", hash, sizeof(hash));
-    e = nvs_commit(h);
+    e = nvs_set_blob(h, "tok_hash", hash, sizeof(hash));
+    keep_err(&e, nvs_commit(h));
     nvs_close(h);
     if (e != ESP_OK) return e;
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -731,9 +738,10 @@ esp_err_t settings_set_password(const char *pw) {
     nvs_handle_t h;
     esp_err_t e = nvs_open(NS, NVS_READWRITE, &h);
     if (e != ESP_OK) return e;
-    nvs_set_blob(h, "pw_salt", salt, sizeof(salt));
-    nvs_set_blob(h, "pw_hash", hash, sizeof(hash));
-    e = nvs_commit(h);
+    e = nvs_set_blob(h, "pw_salt", salt, sizeof(salt));
+    if (e == ESP_OK) e = nvs_set_blob(h, "pw_hash", hash, sizeof(hash));
+    keep_err(&e, nvs_commit(h));
+    if (e != ESP_OK && s_has_pw) nvs_set_blob(h, "pw_salt", s_pw_salt, sizeof(s_pw_salt));  // the old password keeps working after a restart
     nvs_close(h);
     if (e != ESP_OK) return e;
     xSemaphoreTake(s_lock, portMAX_DELAY);

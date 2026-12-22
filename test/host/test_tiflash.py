@@ -571,6 +571,11 @@ def no_erase(res, chip):
     return None
 
 
+def old_fw_runs(res, chip):
+    """Refused after the bootloader answered: nothing erased, and the old firmware started again."""
+    return no_erase(res, chip) or (None if chip.mode == "app" and chip.boots_app else f"left in mode {chip.mode}")
+
+
 # ---------------------------------------------------------------- Intel HEX
 
 
@@ -979,21 +984,21 @@ def main():
         Chip(),
         expect_ok=False,
         err_has="352 KB of flash but the image is for 704 KB",
-        extra=no_erase,
+        extra=old_fw_runs,
     )
-    flash("352 KB image on a 704 KB chip: refused before erasing", img, Chip(flash_size=K704), expect_ok=False, err_has="704 KB of flash", extra=no_erase)
+    flash("352 KB image on a 704 KB chip: refused before erasing", img, Chip(flash_size=K704), expect_ok=False, err_has="704 KB of flash", extra=old_fw_runs)
     flash(
         "image for another board's backdoor pin: refused",
         make_image(bl=bl_config(pin=13)),
         Chip(),
         expect_ok=False,
         err_has="DIO13 active low but this stick's is DIO15",
-        extra=no_erase,
+        extra=old_fw_runs,
     )
     flash("... unless allowed", make_image(bl=bl_config(pin=13)), Chip(), allow_pin=True)
-    flash("chip without MEMORY_READ: refused (size unknown)", img, Chip(mem_read_ok=False), expect_ok=False, err_has="flash size", extra=no_erase)
+    flash("chip without MEMORY_READ: refused (size unknown)", img, Chip(mem_read_ok=False), expect_ok=False, err_has="flash size", extra=old_fw_runs)
     flash("... unless the size check is skipped", img, Chip(mem_read_ok=False), skip_size=True)
-    flash("CC26x0 chip refused", img, Chip(wafer=0xB99A), expect_ok=False, err_has="CC26x0", extra=no_erase)
+    flash("CC26x0 chip refused", img, Chip(wafer=0xB99A), expect_ok=False, err_has="CC26x0", extra=old_fw_runs)
 
     # sync / baud
     flash(

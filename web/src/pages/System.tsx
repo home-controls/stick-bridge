@@ -6,7 +6,7 @@ import {confirmIt} from "../kit/dialog";
 import {bytes, clock, duration, count as num} from "../kit/format";
 import {Icon} from "../kit/icons";
 import {Card, Empty, KV, Seg, Stat} from "../kit/ui";
-import {api, atUptime, awaitReboot, bootEpoch, logText, pollLog, post, radioAt, resetEvents, status, toast, usePoll} from "../store";
+import {api, atUptime, awaitReboot, bootEpoch, config, logText, pollLog, post, radioAt, resetEvents, status, toast, usePoll} from "../store";
 import type {DongleFw, DongleModel, FwCatalog, UpdateState, UpdateTrain} from "../types";
 import {LogStorage, StoredLog} from "./LogStorage";
 import {cap, clientOf, stickName, UsbCard} from "./radios";
@@ -155,12 +155,13 @@ function Upload() {
     };
     return (
         <div style={{marginTop: "var(--space-3)"}}>
-            <label class="btn file-btn">
+            <label class={`btn file-btn${pct !== null ? " disabled" : ""}`}>
                 <Icon name="upload" size={15} /> Upload a file…
                 <input
                     type="file"
                     class="sr-only"
                     accept=".bin"
+                    disabled={pct !== null}
                     onChange={(e) => {
                         const i = e.target as HTMLInputElement;
                         void pick(i.files?.[0]);
@@ -331,7 +332,7 @@ function Updates() {
                     )}
                 </div>
                 <div class="row-btns update-btns">
-                    {(u.state === "available" || (u.state === "error" && u.latest && u.latest !== u.current)) && (
+                    {(u.state === "available" || (u.state === "error" && (u.newer ?? (u.latest && u.latest !== u.current)))) && (
                         <button type="button" class="btn primary" onClick={install}>
                             <Icon name="download" size={15} /> Install {u.latest}
                         </button>
@@ -808,7 +809,10 @@ function SupportedDongles() {
         if (open && !list)
             api<DongleModel[]>("/api/dongles")
                 .then(setList)
-                .catch(() => setList([]));
+                .catch((e: any) => {
+                    toast(e.message, "error");
+                    setOpen(false); // "Show list" asks again
+                });
     }, [open]);
     return (
         <Card
@@ -1039,7 +1043,12 @@ export function System() {
         try {
             await post("/api/factory-reset", {confirm: "RESET"});
             resetEvents();
-            awaitReboot("Factory reset; rebooting…");
+            // back on DHCP under its first name: this page's address may not answer any more
+            const c = config.value;
+            awaitReboot(
+                "Factory reset; rebooting…",
+                c && (c.mode === "static" || c.hostname !== "zigbee-eth-bridge") ? "http://zigbee-eth-bridge.local/" : undefined,
+            );
         } catch (e: any) {
             toast(e.message, "error");
         }

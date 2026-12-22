@@ -169,6 +169,8 @@ export function LogStorage() {
                             <Chip tone="bad" icon="alert">
                                 Problem
                             </Chip>
+                        ) : sd.state === "busy" ? (
+                            <Chip tone="muted">Busy</Chip>
                         ) : (
                             <Chip tone="muted">No card</Chip>
                         )}
@@ -208,6 +210,7 @@ export function LogStorage() {
                     ) : (
                         <>
                             {sd.state === "error" && <p class="bad-text small">{sd.detail}</p>}
+                            {sd.state === "busy" && <p class="muted small">The card is in use (being formatted, or a long write): look again in a moment.</p>}
                             <p class="field-help">
                                 Put a microSD card (FAT32) in the slot and the bridge also keeps one file per day on it,{" "}
                                 <span class="mono">zblog/2026-11-24.log</span>, deleting the oldest when it's nearly full. It's picked up within 30 s

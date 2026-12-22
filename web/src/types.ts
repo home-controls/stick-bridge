@@ -47,6 +47,8 @@ export interface UpdateState {
     train?: UpdateTrain;
     manifest?: string;
     latest_prerelease?: boolean;
+    /** 2.3.4+: latest is newer than what runs, so it can be installed (also after a check that failed). */
+    newer?: boolean;
     /** A firmware that was installed but didn't start, so the bridge went back ('' if none). */
     rolled_back?: string;
 }

@@ -101,7 +101,8 @@ void dx_error(dongle_t *d, char *out, size_t n);
 // it. Refused while its stick is plugged in.
 esp_err_t dx_forget(dongle_t *d, char *err, size_t err_len);
 // The radio's link baud changed in its settings: switch the open stick now (the client should reconnect).
-// ESP_ERR_INVALID_STATE while the stick is being flashed.
+// ESP_ERR_INVALID_STATE while the stick is being flashed. Any other error: the stick didn't take it, and the dongle
+// task reopens it at the new baud.
 esp_err_t dx_set_link_baud(dongle_t *d, uint32_t baud);
 // Match every plugged-in stick again (after the downloaded stick list changed).
 void dongle_rematch(void);
