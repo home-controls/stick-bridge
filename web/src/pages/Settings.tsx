@@ -9,19 +9,37 @@ import {auth, config, loadAuth, loadConfig, post, rebootNeeded, toast} from "../
 import type {Config, UpdateTrain} from "../types";
 import {Msg, RadiosSettingsCard} from "./radios";
 
+/** A form's copy of the config: [draft, change it, start over]. A newer config (loaded with the page, saved by another
+ *  card) comes through in every field the user hasn't edited. */
 function useDraft(): [Config | null, (p: Partial<Config>) => void, () => void] {
-    const [d, setD] = useState<Config | null>(config.value);
+    const c = config.value;
+    const [s, setS] = useState(c && {d: c, base: c});
     useEffect(() => {
-        if (!d && config.value) setD(config.value);
-    }, [config.value]);
-    return [d, (p) => setD((x) => (x ? {...x, ...p} : x)), () => setD(config.value)];
+        if (!c) return;
+        setS((x) => {
+            if (!x) return {d: c, base: c};
+            const edited = Object.entries(x.d).filter(([k, v]) => v !== x.base[k as keyof Config]);
+            return {d: {...c, ...Object.fromEntries(edited)}, base: c};
+        });
+    }, [c]);
+    return [s ? s.d : null, (p) => setS((x) => x && {...x, d: {...x.d, ...p}}), () => setS(config.value && {d: config.value, base: config.value})];
 }
 
-async function save(patch: Partial<Config>, set: (m: {ok: boolean; text: string} | null) => void) {
+/** Saves what the form changed, and only that: a field left alone may have a newer value on the bridge (another browser,
+ *  a stick flash that switched its flow control), which must not be put back. saved() runs once it's in. */
+async function save(form: Partial<Config>, set: (m: {ok: boolean; text: string} | null) => void, saved: () => void) {
     set(null);
+    const patch = Object.fromEntries(Object.entries(form).filter(([k, v]) => v !== config.value?.[k as keyof Config]));
+    if (!Object.keys(patch).length) {
+        saved();
+        set({ok: true, text: "Nothing to save"});
+        setTimeout(() => set(null), 3000);
+        return;
+    }
     try {
         const r = await post<Config & {reboot_required: boolean}>("/api/config", patch);
         config.value = r;
+        saved();
         if (r.reboot_required) rebootNeeded.value = true;
         set({ok: true, text: r.reboot_required ? "Saved; reboot to apply" : "Saved"});
         setTimeout(() => set(null), 4000);
@@ -54,6 +72,7 @@ function NetworkCard() {
                     void save(
                         {mode: d.mode, ip: d.ip.trim(), mask: d.mask.trim(), gw: d.gw.trim(), dns: d.dns.trim(), hostname: d.hostname.trim().toLowerCase()},
                         setM,
+                        reset,
                     );
                 }}
             >
@@ -148,6 +167,7 @@ function PacingCard() {
                             ...(d.hw_flow === undefined ? {} : {hw_flow: !!d.hw_flow}),
                         },
                         setM,
+                        reset,
                     );
                 }}
             >
@@ -251,7 +271,7 @@ function FirmwareSourceCard() {
             <form
                 onSubmit={(e) => {
                     e.preventDefault();
-                    void save({fw_repo: (d.fw_repo || "").trim(), fw_prerelease: !!d.fw_prerelease}, setM);
+                    void save({fw_repo: (d.fw_repo || "").trim(), fw_prerelease: !!d.fw_prerelease}, setM, reset);
                 }}
             >
                 <div class="form-grid two">
@@ -372,9 +392,12 @@ function PasswordCard() {
     const [a, setA] = useState("");
     const [b, setB] = useState("");
     const [m, setM] = useState<{ok: boolean; text: string} | null>(null);
+    const [busy, setBusy] = useState(false); // a second click would send the old password again and report it wrong
     const submit = async (e: Event) => {
         e.preventDefault();
+        if (busy) return;
         if (a !== b) return setM({ok: false, text: "The new passwords don't match"});
+        setBusy(true);
         try {
             await post("/api/password", {current: cur, new: a});
             setCur("");
@@ -383,6 +406,8 @@ function PasswordCard() {
             setM({ok: true, text: "Password changed; other sessions were signed out"});
         } catch (x: any) {
             setM({ok: false, text: x.message});
+        } finally {
+            setBusy(false);
         }
     };
     const logout = async () => {
@@ -416,7 +441,7 @@ function PasswordCard() {
                     </Field>
                 </div>
                 <div class="form-actions">
-                    <button type="submit" class="btn primary" disabled={!cur || a.length < 8}>
+                    <button type="submit" class="btn primary" disabled={busy || !cur || a.length < 8}>
                         Change password
                     </button>
                     <button type="button" class="btn" onClick={logout}>
@@ -436,7 +461,7 @@ const TRAIN_HELP: Record<UpdateTrain, string> = {
 };
 
 function UpdatesCard() {
-    const [d, upd] = useDraft();
+    const [d, upd, reset] = useDraft();
     const [m, setM] = useState<{ok: boolean; text: string} | null>(null);
     if (!d)
         return (
@@ -447,7 +472,7 @@ function UpdatesCard() {
     const train: UpdateTrain = d.update_train ?? "stable";
     const submit = async () => {
         const before = config.value?.update_train ?? "stable";
-        await save({update_train: train, update_url: d.update_url.trim(), update_auto: d.update_auto}, setM);
+        await save({update_train: train, update_url: d.update_url.trim(), update_auto: d.update_auto}, setM, reset);
         // a new train: look for its releases at once instead of at the next scheduled check
         if (config.value?.update_train === train && train !== before) {
             try {

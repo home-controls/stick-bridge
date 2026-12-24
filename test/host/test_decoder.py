@@ -487,6 +487,32 @@ STACK_CASES = [
 ]
 
 
+def check_old_layout(exe: str, trace: Path) -> list[str]:
+    """EZSP v13 (EmberZNet 7.4): the message callbacks have their fields in another order and one-byte statuses."""
+    s = Script()
+    s.ncp_data(bytes([0, 0x80, 0x00, 13, 2]) + struct.pack("<H", 0x7440), 5_000)
+    for lqi, rssi, short in ((200, -55, 0x072F), (210, -54, 0x072F), (90, -80, 0x3BE9)):
+        s.callback(0x0045, bytes([0]) + APS + struct.pack("<BbHBB", lqi, rssi, short, 0xFF, 0xFF) + bytes([3, 0x18, 0x01, 0x0A]))
+    for status, typ, dest in ((0x00, 0, 0x072F), (0x00, 0, 0x072F), (0x66, 0, 0x3BE9), (0x00, 6, 0xFFFD)):
+        s.callback(0x003F, struct.pack("<BH", typ, dest) + APS + bytes([7, status]) + b"\x00")
+    s.callback(0x0080, struct.pack("<BH", 0xA9, 0x3BE9))
+    s.callback(0x003F, struct.pack("<BH", 0, 0x072F) + APS + bytes([7]))  # cut short: ignored
+    write_trace(s, trace)
+    bad = []
+    for seed in (0, 7, 99999):
+        got = run(exe, trace, seed)
+        have = {d["short"]: (d["rx"], d["lqi"], d["rssi"], d["tx_ok"], d["tx_fail"], d["last_fail_status"], d["route_err"], d["ieee"]) for d in got["devices"]}
+        want = {0x072F: (2, 210, -54, 2, 0, 0, 0, "0" * 16), 0x3BE9: (1, 90, -80, 0, 1, 0x0C02, 1, "0" * 16)}
+        if have != want:
+            bad.append(f"v13 devices: want {want}, got {have}")
+        counts = (got["zb_rx"], got["zb_sent_ok"], got["zb_sent_fail"], got["route_errors"])
+        if counts != (3, 3, 1, 1):
+            bad.append(f"v13 counters: want (3, 3, 1, 1), got {counts}")
+        if got["events"][-1]["text"] != "Route error to 0x3be9: SOURCE_ROUTE_FAILURE":
+            bad.append(f"v13 route error event: {got['events'][-1]['text']}")
+    return bad
+
+
 def stack_trace(path: Path, version, params: bytes) -> None:
     s = Script()
     if version is not None:
@@ -524,6 +550,7 @@ def main() -> None:
             if got["lock_violations"]:
                 problems.append(f"fuzz {seed}: lock taken twice")
     problems += check_stack(exe, trace)
+    problems += check_old_layout(exe, trace)
     s = many_devices_trace(trace, 250)  # more devices than the table holds (DEV_MAX 192)
     got = run(exe, trace, 99999)
     if len(got["devices"]) != 192 or got["zb_rx"] != 250:
@@ -538,7 +565,7 @@ def main() -> None:
         sys.exit(1)
     print(
         "decoder: all counters, devices, events and history match (3 scripts x 6 feeds), fuzz survived, "
-        f"{len(STACK_CASES)} stack status cases, device table overflow OK (ASan+UBSan clean)"
+        f"{len(STACK_CASES)} stack status cases, EZSP v13 layouts, device table overflow OK (ASan+UBSan clean)"
     )
 
 

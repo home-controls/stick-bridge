@@ -826,7 +826,7 @@ bool nf_flash(const nf_io_t *io, const nf_flash_opts_t *o, nf_result_t *r, char 
     if (!in_bl) {
         seterr(err, el, "Couldn't get the stick into its bootloader (no EZSP answer at %lu baud and no bootloader menu)",
                (unsigned long)o->app_baud);
-        r->app_left_running = r->before.ok;
+        r->app_left_running = r->before.ok || r->before_spinel[0];
         return false;
     }
     logf_(io, "In the Gecko bootloader v%s (%s)", r->bootloader, r->entered);
@@ -856,6 +856,10 @@ bool nf_flash(const nf_io_t *io, const nf_flash_opts_t *o, nf_result_t *r, char 
             if (nf_ncp_probe(io, o->app_baud, &back) && back.ok) {
                 r->app_left_running = true;
                 r->after = back;
+                return false;
+            }
+            if (r->before_spinel[0] && nf_spinel_probe(io, o->app_baud, r->after_spinel, sizeof(r->after_spinel))) {
+                r->app_left_running = true;
                 return false;
             }
         }

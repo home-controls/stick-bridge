@@ -110,6 +110,7 @@ static esp_http_client_handle_t gh_open(const char *url, bool api, http_cutoff_t
         return NULL;
     }
     strlcpy(next, url, URL_MAX);
+    *why = NULL;  // a retry that works must not report the first try's failure
     *status = 0;
     *len = -1;
     esp_http_client_handle_t ret = NULL;

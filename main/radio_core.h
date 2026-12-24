@@ -42,9 +42,13 @@ typedef enum {
     RA_NEW,       // ok: a new stick took a free radio (caller sets the radio up for it and saves the binding)
     RA_REPLACED,  // ok: on J3 directly, radio 0 takes whatever is plugged in (caller saves the binding)
     RA_FULL,      // refused: every radio is in use or belongs to another stick
+    RA_WAIT,      // not yet: a stick that left still holds its radio (caller closes it, then asks again)
 } radio_assign_t;
 
-// Which radio gets a stick that just enumerated. in_use[i]: radio i has a stick open (or being opened).
+// Which radio gets a stick that just enumerated. in_use[i]: radio i has a stick open (or being opened). left[i]: that
+// stick is no longer on the bus, and radio i only hasn't been closed yet. After a glitch on the hub a stick can be
+// back before that: its own radio still looks busy, and it would be taken for a new stick and get a free radio
+// (another port, so its client can't find it). So nothing is assigned until the radio is closed: RA_WAIT.
 // *result says how it matched; returns the radio index or RADIO_NONE.
 //   1. on J3 itself (port 0) it is the only stick there can be: radio 0
 //   2. a radio whose saved stick it is: same VID:PID and serial, or, when the serial is empty or that radio is
@@ -54,8 +58,8 @@ typedef enum {
 // at boot the sticks behind a hub enumerate one by one, and the Thread stick must not grab Zigbee's radio
 // because the Zigbee stick hasn't shown up yet. A radio that isn't set up is freed when its stick leaves (and
 // at boot if its stick never shows up); "Forget" on the dashboard frees a set-up one.
-int radio_assign(const radio_slot_t slots[RADIO_MAX], const bool in_use[RADIO_MAX], const radio_ident_t *dev,
-                 radio_assign_t *result);
+int radio_assign(const radio_slot_t slots[RADIO_MAX], const bool in_use[RADIO_MAX], const bool left[RADIO_MAX],
+                 const radio_ident_t *dev, radio_assign_t *result);
 bool radio_ident_empty(const radio_ident_t *id);
 bool radio_ident_same(const radio_ident_t *a, const radio_ident_t *b);  // the same stick (serial, else port)
 

@@ -14,6 +14,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/inet.h"
+#include "ncpflash.h"
+#include "netwd_core.h"
 #include "ping/ping_sock.h"
 #include "settings.h"
 #include "stats.h"
@@ -26,6 +28,7 @@ static const char *TAG = "watchdog";
 #define HEAP_LOW_S 30
 static int NET_CHECK_S = 30;
 static int NET_FAIL_CHECKS = 20;  // 20 x 30 s = 10 minutes
+#define NET_WARN_CHECKS 4          // 2 minutes
 static uint32_t s_test_target;     // test builds: ping this instead
 
 static RTC_NOINIT_ATTR uint32_t s_rtc_magic;
@@ -108,7 +111,8 @@ static bool answers(uint32_t addr) {
 
 static void watchdog_task(void *arg) {
     (void)arg;
-    int heap_low_s = 0, net_fail = 0, tick = 0;
+    int heap_low_s = 0, tick = 0;
+    nw_t net = {0};
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         tick++;
@@ -133,9 +137,10 @@ static void watchdog_task(void *arg) {
         for (int r = 0; r < RADIO_MAX; r++) client = client || g_radio[r].client_connected;  // any radio's client
         uint32_t gw = g_stats.gw;
         stats_unlock();
-        if (!s_test_target && (client || !link || !ip)) {
+        if (!s_test_target && (client || !link || !ip || ncpflash_busy())) {
             // A client connected (Zigbee2MQTT or another radio's): the network works. No link: a cable, not something a restart fixes.
-            net_fail = 0;
+            // A stick being flashed: a restart would cut the flash off halfway.
+            nw_idle(&net);
             continue;
         }
         bridge_settings_t cfg;
@@ -147,14 +152,14 @@ static void watchdog_task(void *arg) {
             single_host = false;
             gw = s_test_target;
             client = false;
+            net.proved = true;  // it never answers: count it all the same
         }
-        if ((single_host && answers(z2m)) || answers(gw)) {
-            if (net_fail >= 4) stats_event(EV_INFO, "Network reachable again");
-            net_fail = 0;
-        } else if (++net_fail == 4) {
-            stats_event(EV_WARN, "Neither the Zigbee2MQTT host nor the gateway answers (2 min); restarting at 10 min");
-        } else if (net_fail >= NET_FAIL_CHECKS) {
-            watchdog_restart(s_test_target ? "network unreachable (test)" : "no Zigbee2MQTT and the network unreachable for 10 min");
+        switch (nw_check(&net, (single_host && answers(z2m)) || answers(gw), s_test_target ? NET_FAIL_CHECKS : NET_WARN_CHECKS, NET_FAIL_CHECKS)) {
+            case NW_BACK: stats_event(EV_INFO, "Network reachable again"); break;
+            case NW_WARN: stats_event(EV_WARN, "Neither the Zigbee2MQTT host nor the gateway answers (2 min); restarting at 10 min"); break;
+            case NW_RESTART:
+                watchdog_restart(s_test_target ? "network unreachable (test)" : "no Zigbee2MQTT and the network unreachable for 10 min");
+            default: break;
         }
     }
 }

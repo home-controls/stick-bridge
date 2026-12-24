@@ -36,6 +36,7 @@ static radio_ident_t stick(uint16_t vid, uint16_t pid, const char *serial, uint8
 typedef struct {
     radio_slot_t slots[RADIO_MAX];
     bool in_use[RADIO_MAX];
+    bool left[RADIO_MAX];  // off the bus, but its radio isn't closed yet
 } bridge_t;
 
 static void fresh(bridge_t *b) { memset(b, 0, sizeof(*b)); }
@@ -43,7 +44,7 @@ static void fresh(bridge_t *b) { memset(b, 0, sizeof(*b)); }
 // What dongle.c does: assign, save the binding for a new or replaced stick (and a moved port), mark in use.
 static int plug(bridge_t *b, radio_ident_t dev, radio_assign_t *how) {
     radio_assign_t r;
-    int i = radio_assign(b->slots, b->in_use, &dev, &r);
+    int i = radio_assign(b->slots, b->in_use, b->left, &dev, &r);
     if (how) *how = r;
     if (i == RADIO_NONE) return i;
     if (r == RA_NEW || r == RA_REPLACED || (r == RA_BOUND && b->slots[i].bound.port != dev.port))
@@ -52,7 +53,7 @@ static int plug(bridge_t *b, radio_ident_t dev, radio_assign_t *how) {
     return i;
 }
 
-static void unplug(bridge_t *b, int i) { b->in_use[i] = false; }
+static void unplug(bridge_t *b, int i) { b->in_use[i] = b->left[i] = false; }
 
 static void t_direct_on_j3(void) {
     bridge_t b;
@@ -117,6 +118,33 @@ static void t_replug_and_port_moves(void) {
     // the Thread stick comes back on another hub port: serial still finds radio 1
     CHECK(plug(&b, stick(MG24, "T1", 4), &how) == 1 && how == RA_BOUND, "replug on another port -> same radio");
     CHECK(b.slots[1].bound.port == 4, "saved port updated");
+}
+
+static void t_back_before_closed(void) {
+    // A glitch on the hub: the stick is back under a new USB address before the bridge has closed its radio. It must
+    // wait for its own radio, not be taken for a new stick and land on a free one (another TCP port).
+    bridge_t b;
+    fresh(&b);
+    plug(&b, stick(MG24, "Z1", 1), NULL);
+    plug(&b, stick(MG24, "T1", 2), NULL);
+    radio_assign_t how;
+    b.left[0] = true;
+    CHECK(plug(&b, stick(MG24, "Z1", 1), &how) == RADIO_NONE && how == RA_WAIT, "back too early -> wait");
+    CHECK(radio_ident_empty(&b.slots[2].bound), "no free radio taken meanwhile");
+    // another stick that turns up in that moment waits too: which radio is free isn't settled yet
+    CHECK(plug(&b, stick(CH340, "", 3), &how) == RADIO_NONE && how == RA_WAIT, "a new stick waits as well");
+    unplug(&b, 0);  // closed now
+    CHECK(plug(&b, stick(MG24, "Z1", 1), &how) == 0 && how == RA_BOUND, "then it gets its own radio back");
+    CHECK(plug(&b, stick(CH340, "", 3), &how) == 2 && how == RA_NEW, "and the new one a free radio");
+    // straight on J3 the same
+    fresh(&b);
+    plug(&b, stick(MG24, "Z1", 0), NULL);
+    b.left[0] = true;
+    CHECK(plug(&b, stick(MG24, "Z1", 0), &how) == RADIO_NONE && how == RA_WAIT, "J3: wait, not refused");
+    // left without in_use means nothing (a radio with no stick)
+    fresh(&b);
+    b.left[1] = true;
+    CHECK(plug(&b, stick(MG24, "Z1", 1), &how) == 0 && how == RA_NEW, "an empty radio holds nobody up");
 }
 
 static void t_no_serial_sticks(void) {
@@ -221,7 +249,7 @@ static void t_ident(void) {
     radio_assign_t how;
     bridge_t b;
     fresh(&b);
-    CHECK(radio_assign(b.slots, b.in_use, &e, &how) == RADIO_NONE, "empty ident refused");
+    CHECK(radio_assign(b.slots, b.in_use, b.left, &e, &how) == RADIO_NONE, "empty ident refused");
 }
 
 // All radios shown (each has a stick or is set up), with the ports they would get.
@@ -454,6 +482,7 @@ int main(int argc, char **argv) {
     t_moved_behind_hub();
     t_boot_order_independent();
     t_replug_and_port_moves();
+    t_back_before_closed();
     t_no_serial_sticks();
     t_duplicate_serials();
     t_duplicate_serials_swapped();

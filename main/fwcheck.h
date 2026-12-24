@@ -15,7 +15,9 @@ size_t fw_header_len(void);
 const char *fw_check_header(const uint8_t *buf, size_t len, char *ver_out);
 // a.b.c compare (anything after '+' or '-' ignored): <0, 0, >0.
 int fw_version_cmp(const char *a, const char *b);
-// One firmware write at a time (upload and git install share the spare slot). Non-blocking.
+// One firmware job at a time: an upload, a git install (they share the spare slot) or a stick being flashed, which the
+// restart that ends the other two would cut off halfway. An install that worked keeps the lock until that restart, and
+// so does a restart someone asked for (web.c). Non-blocking.
 bool fw_write_lock(void);
 void fw_write_unlock(void);
 // Reads back the first len bytes of part and compares their MD5 with md5_hex (32 lowercase hex).
