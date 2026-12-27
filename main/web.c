@@ -490,6 +490,9 @@ static void set_session_cookie(httpd_req_t *req, const char *tok) {
     httpd_resp_set_hdr(req, "Set-Cookie", cookie);
 }
 
+// fw_write_lock() is held by a stick flash, a firmware install, or a restart already on its way.
+#define LOCK_HELD "A stick is being flashed, an update installed, or the bridge is about to restart: try again afterwards"
+
 static char s_reboot_why[176];
 static void reboot_now(void *arg) {
     (void)arg;
@@ -497,9 +500,9 @@ static void reboot_now(void *arg) {
 }
 
 // Restarts in ms (the answer goes out first), recording why and who asked (restart_requested).
+// The caller holds fw_write_lock(): no stick flash or install may start before the restart.
 static void schedule_reboot(int ms, const char *why) {
     static esp_timer_handle_t t;
-    fw_write_lock();  // no stick flash or install may start now (already held after an upload)
     strlcpy(s_reboot_why, why, sizeof(s_reboot_why));
     if (t == NULL) {
         const esp_timer_create_args_t a = {.callback = reboot_now, .name = "reboot"};
@@ -1484,7 +1487,7 @@ static esp_err_t h_update_install(httpd_req_t *req) {
 
 static esp_err_t h_reboot(httpd_req_t *req) {
     REQUIRE_CHANGE(req);
-    if (ncpflash_busy()) return send_error(req, "409 Conflict", "The stick's firmware is being flashed: wait for it to finish");
+    if (!fw_write_lock()) return send_error(req, "409 Conflict", LOCK_HELD);  // kept until the restart
     char who[96], why[176];
     requester(req, who, sizeof(who));
     snprintf(why, sizeof(why), "reboot asked for by %s", who);
@@ -1503,12 +1506,12 @@ static esp_err_t h_stats_reset(httpd_req_t *req) {
 
 static esp_err_t h_factory(httpd_req_t *req) {
     REQUIRE_SESSION(req);
-    if (ncpflash_busy()) return send_error(req, "409 Conflict", "The stick's firmware is being flashed: wait for it to finish");
     cJSON *j = read_json(req);
     const cJSON *c = j ? cJSON_GetObjectItem(j, "confirm") : NULL;
     bool ok = cJSON_IsString(c) && strcmp(c->valuestring, "RESET") == 0;
     cJSON_Delete(j);
     if (!ok) return send_error(req, "400 Bad Request", "Send {\"confirm\":\"RESET\"}");
+    if (!fw_write_lock()) return send_error(req, "409 Conflict", LOCK_HELD);  // kept until the restart
     char who[96], why[176];
     requester(req, who, sizeof(who));
     snprintf(why, sizeof(why), "factory reset asked for by %s", who);
@@ -1529,7 +1532,7 @@ static esp_err_t h_ota(httpd_req_t *req) {
     if (part == NULL) return send_error(req, "500 Internal Server Error", "no OTA partition");
     if (total < 1024 || (size_t)total > part->size) return send_error(req, "400 Bad Request", "Firmware size is wrong");
 
-    if (!fw_write_lock()) return send_error(req, "409 Conflict", "A firmware update is already being installed");
+    if (!fw_write_lock()) return send_error(req, "409 Conflict", LOCK_HELD);
     uint8_t *buf = malloc(4096);
     if (!buf) {
         fw_write_unlock();

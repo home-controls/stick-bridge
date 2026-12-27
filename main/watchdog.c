@@ -159,6 +159,7 @@ static void watchdog_task(void *arg) {
             case NW_WARN: stats_event(EV_WARN, "Neither the Zigbee2MQTT host nor the gateway answers (2 min); restarting at 10 min"); break;
             case NW_RESTART:
                 watchdog_restart(s_test_target ? "network unreachable (test)" : "no Zigbee2MQTT and the network unreachable for 10 min");
+                break;
             default: break;
         }
     }

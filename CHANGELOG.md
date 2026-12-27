@@ -4,7 +4,7 @@ Each version's notes are what the bridge shows before installing it, so keep the
 
 ## 2.3.4
 
-Sticks: after a hub glitch a stick gets its own radio back, not a free one; an update can't restart the bridge in the middle of a stick flash; a refused TI flash no longer leaves the stick dead; statistics are right for EmberZNet 7.4. No more restarts every 10 minutes when the gateway ignores pings. Dashboard: saves only what you changed, notices restarts. Requests on closing connections aren't run twice; stick firmware downloads must be https; slow downloads stop after 5 minutes.
+Sticks: after a hub glitch a stick gets its own radio back; an update or restart can't cut a stick flash off; a refused TI flash no longer leaves the stick dead; EmberZNet 7.4 stats are right. No restarts every 10 min when the gateway ignores pings. Dashboard: saves only what you changed, notices restarts. Requests on closing connections aren't run twice. Downloads: https only, give up after 5 min, say when GitHub has no SHA-256. "//host" redirects work; a too-long update address is refused.
 
 ## 2.3.3
 

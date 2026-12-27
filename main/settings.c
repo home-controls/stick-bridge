@@ -741,7 +741,12 @@ esp_err_t settings_set_password(const char *pw) {
     e = nvs_set_blob(h, "pw_salt", salt, sizeof(salt));
     if (e == ESP_OK) e = nvs_set_blob(h, "pw_hash", hash, sizeof(hash));
     keep_err(&e, nvs_commit(h));
-    if (e != ESP_OK && s_has_pw) nvs_set_blob(h, "pw_salt", s_pw_salt, sizeof(s_pw_salt));  // the old password keeps working after a restart
+    if (e != ESP_OK && s_has_pw) {  // put the old password back, so it still works after a restart
+        esp_err_t u = nvs_set_blob(h, "pw_salt", s_pw_salt, sizeof(s_pw_salt));
+        if (u == ESP_OK) u = nvs_set_blob(h, "pw_hash", s_pw_hash, sizeof(s_pw_hash));
+        if (u == ESP_OK) u = nvs_commit(h);
+        if (u != ESP_OK) ESP_LOGE(TAG, "Password not saved, and the old one couldn't be put back: %s", esp_err_to_name(u));
+    }
     nvs_close(h);
     if (e != ESP_OK) return e;
     xSemaphoreTake(s_lock, portMAX_DELAY);
