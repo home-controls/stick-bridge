@@ -33,8 +33,10 @@
 #define EZSP_INCOMING_ROUTE_ERROR_HANDLER 0x0080
 #define EZSP_INCOMING_NETWORK_STATUS_HANDLER 0x00C4
 
-// stackStatusHandler: from EZSP v14 (EmberZNet 8) an sl_status_t (4 bytes), before that one EmberStatus
-// byte (zigbee-herdsman ember/ezsp/buffalo.ts readStatus).
+// From EZSP v14 (EmberZNet 8) a status is an sl_status_t (4 bytes), before that one EmberStatus byte (zigbee-herdsman
+// ember/ezsp/buffalo.ts readStatus), and the message callbacks have their fields in another order (ezsp.ts). Up to 2.3.3
+// the message callbacks were always read the v14 way: a v13 stick (EmberZNet 7.4) showed devices that don't exist and
+// deliveries that never failed as failed.
 #define EZSP_SL_STATUS_SINCE 14
 #define SL_STATUS_NETWORK_UP 0x0015
 #define SL_STATUS_NETWORK_DOWN 0x0016
@@ -93,6 +95,22 @@ static void fmt_ieee(char *out, const uint8_t *le) {
         out[3 + i * 2] = hx[le[7 - i] & 15];
     }
     out[18] = 0;
+}
+
+// v14's layout? Before the version has been seen (every session starts with it) take the current one.
+static bool sl_layout(const bridge_stats_t *g) { return g->ezsp_version == 0 || g->ezsp_version >= EZSP_SL_STATUS_SINCE; }
+
+// An EmberStatus as the sl_status_t the rest of the bridge and the dashboard name (the delivery and route errors among
+// zigbee-herdsman's EMBER_TO_SL_STATUS_MAP); others as they are.
+static uint32_t ember_to_sl(uint8_t s) {
+    switch (s) {
+        case 0x66: return 0x0C02;  // DELIVERY_FAILED
+        case 0x72: return 0x0C03;  // MAX_MESSAGE_LIMIT_REACHED
+        case 0xA1: return 0x0004;  // NETWORK_BUSY
+        case 0xA9: return 0x0C13;  // SOURCE_ROUTE_FAILURE
+        case 0xAA: return 0x0C14;  // MANY_TO_ONE_ROUTE_FAILURE
+        default: return s;
+    }
 }
 
 static const char *sl_status_name(uint32_t s) {
@@ -189,18 +207,24 @@ static void on_ezsp(ash_dir_t dir, const uint8_t *d, size_t n, bool retx, int64_
         case EZSP_INCOMING_MESSAGE_HANDLER: {
             g->zb_rx++;
             g->acc_rx++;
-            // type(1) apsFrame(11) senderShortId(2) senderLongId(8) bindingIndex(1) addressIndex(1)
-            // lastHopLqi(1) lastHopRssi(1) lastHopTimestamp(4) payload...
-            if (pn >= 26) {
-                uint16_t sender = rd16(&p[12]);
+            // v14+: type(1) apsFrame(11) senderShortId(2) senderLongId(8) bindingIndex(1) addressIndex(1)
+            //       lastHopLqi(1) lastHopRssi(1) lastHopTimestamp(4) payload...
+            // older: type(1) apsFrame(11) lastHopLqi(1) lastHopRssi(1) senderShortId(2) bindingIndex(1) addressIndex(1)
+            //       payload... (no long address)
+            bool sl = sl_layout(g);
+            if (pn >= (sl ? 26u : 18u)) {
+                uint16_t sender = rd16(&p[sl ? 12 : 14]);
                 zb_device_t *dev = stats_device(sender, true);
                 dev->rx++;
-                const uint8_t *ieee = &p[14];
-                bool has_ieee = false;
-                for (int i = 0; i < 8; i++) has_ieee |= ieee[i] != 0 && ieee[i] != 0xFF;
-                if (has_ieee) memcpy(dev->ieee, ieee, 8);
-                dev->last_lqi = p[24];
-                dev->last_rssi = (int8_t)p[25];
+                if (sl) {
+                    const uint8_t *ieee = &p[14];
+                    bool has_ieee = false;
+                    for (int i = 0; i < 8; i++) has_ieee |= ieee[i] != 0 && ieee[i] != 0xFF;
+                    if (has_ieee) memcpy(dev->ieee, ieee, 8);
+                }
+                const uint8_t *hop = &p[sl ? 24 : 12];
+                dev->last_lqi = hop[0];
+                dev->last_rssi = (int8_t)hop[1];
                 if (dev->rx == 1) {
                     dev->rssi_avg = dev->last_rssi;
                     dev->lqi_avg = dev->last_lqi;
@@ -213,11 +237,13 @@ static void on_ezsp(ash_dir_t dir, const uint8_t *d, size_t n, bool retx, int64_
             break;
         }
         case EZSP_MESSAGE_SENT_HANDLER: {
-            // status(4) type(1) indexOrDestination(2) apsFrame(11) messageTag(2)
-            if (pn < 7) break;
-            uint32_t status = rd32(&p[0]);
-            uint8_t type = p[4];
-            uint16_t dest = rd16(&p[5]);
+            // v14+: status(4) type(1) indexOrDestination(2) apsFrame(11) messageTag(2)
+            // older: type(1) indexOrDestination(2) apsFrame(11) messageTag(1) status(1)
+            bool sl = sl_layout(g);
+            if (pn < (sl ? 7u : 16u)) break;
+            uint32_t status = sl ? rd32(&p[0]) : ember_to_sl(p[15]);
+            uint8_t type = p[sl ? 4 : 0];
+            uint16_t dest = rd16(&p[sl ? 5 : 1]);
             bool ok = status == 0;
             if (ok) {
                 g->zb_sent_ok++;
@@ -242,9 +268,10 @@ static void on_ezsp(ash_dir_t dir, const uint8_t *d, size_t n, bool retx, int64_
         }
         case EZSP_INCOMING_ROUTE_ERROR_HANDLER: {
             g->route_errors++;
-            if (pn >= 6) {
-                uint32_t status = rd32(&p[0]);
-                uint16_t target = rd16(&p[4]);
+            bool sl = sl_layout(g);  // status(4, older 1) target(2)
+            if (pn >= (sl ? 6u : 3u)) {
+                uint32_t status = sl ? rd32(&p[0]) : ember_to_sl(p[0]);
+                uint16_t target = rd16(&p[sl ? 4 : 1]);
                 zb_device_t *dev = stats_device(target, true);
                 dev->route_err++;
                 const char *nm = sl_status_name(status);

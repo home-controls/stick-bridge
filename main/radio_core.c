@@ -13,10 +13,16 @@ bool radio_ident_same(const radio_ident_t *a, const radio_ident_t *b) {
     return a->port == b->port;
 }
 
-int radio_assign(const radio_slot_t slots[RADIO_MAX], const bool in_use[RADIO_MAX], const radio_ident_t *dev,
-                 radio_assign_t *result) {
+int radio_assign(const radio_slot_t slots[RADIO_MAX], const bool in_use[RADIO_MAX], const bool left[RADIO_MAX],
+                 const radio_ident_t *dev, radio_assign_t *result) {
     *result = RA_FULL;
     if (radio_ident_empty(dev)) return RADIO_NONE;
+    for (int i = 0; i < RADIO_MAX; i++) {
+        if (in_use[i] && left[i]) {
+            *result = RA_WAIT;
+            return RADIO_NONE;
+        }
+    }
 
     // 1. Straight on J3: nothing else can be plugged in, so this is radio 0's stick whatever it is.
     if (dev->port == 0) {

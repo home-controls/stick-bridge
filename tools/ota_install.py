@@ -40,4 +40,7 @@ for _ in range(50):
         break
     time.sleep(2)
 print(f"{before['version']} ({before['partition']}) -> {fw['version']} ({fw['partition']}), confirmed: {not fw['pending_verify']}")
+if fw["partition"] == before["partition"]:  # not pending either, but it's the old firmware: the trial boot failed
+    print("the new firmware didn't start properly: the bridge went back to the old one")
+    sys.exit(1)
 sys.exit(0 if not fw["pending_verify"] else 1)
