@@ -1,7 +1,7 @@
 """Host tests for the network watchdog's rules (main/netwd_core.c).
 
 Builds netwd_harness.c with ASan + UBSan in WSL: no restart for a network that never answered a ping, the warning and
-the restart for one that did and went away, and the count starting over.
+the restart for one that did (or had a client) and went away, and the count starting over.
 
   python test_netwd.py
 """

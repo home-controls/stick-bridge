@@ -1,5 +1,10 @@
 #include "netwd_core.h"
 
+void nw_client(nw_t *s) {
+    s->proved = true;
+    s->fails = 0;
+}
+
 void nw_idle(nw_t *s) { s->fails = 0; }
 
 nw_action_t nw_check(nw_t *s, bool answered, int warn_at, int limit) {
