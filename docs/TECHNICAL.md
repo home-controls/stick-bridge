@@ -329,8 +329,9 @@ each boot (number, firmware, reset reason), "Clock set", lines lost if the write
 - **Memory**: free heap under 24 KB (or no 8 KB block) for 30 s restarts cleanly.
 - **Network** (`netwd_core.c`): no client connected, link up, and neither the Z2M host (when it's a single address) nor
   the gateway answers a ping for 10 minutes: restart. Never while a client is connected or a stick is being flashed, and
-  only when one of them has answered since the bridge started (2.3.4): a gateway that ignores pings looks just like a
-  dead network, and the bridge restarted every 10 minutes for it.
+  only when the network has worked since the bridge started (2.3.4: one of them answered, or a client was connected): a
+  gateway that ignores pings looks just like a dead network, and the bridge restarted every 10 minutes for it. There, a
+  client that stays away for 10 minutes now costs one restart.
 - **Sticks** (2.3.2, `stickwd_core.c`): a failed USB transfer makes the CDC driver stop reading that stick (it
   doesn't submit the transfer again), so its radio went deaf until a reboot. Now a USB error gets the stick reopened
   at once, and so does a stick that answered before but has been written to for 30 s without a reply. If that didn't
@@ -365,7 +366,7 @@ each boot (number, firmware, reset reason), "Clock set", lines lost if the write
 | USB serial, dongle list, protocol detection (host) | `python test/host/test_usbser.py`: chip by VID:PID, CH340/FTDI baud divisors against Linux values, FTDI status stripping, catalogue matches for real USB strings, detection of ASH/ZNP/deCONZ/ZiGate/Spinel/Z-Wave frames and not of noise |
 | Radios (host) | `python test/host/test_radio.py`: `radio_core.c` built in WSL with ASan/UBSan: which radio a stick lands on (J3 alone, a hub added, every boot order, replug on another port, sticks without serials, duplicate serials, disabled radios, Forget), per-radio settings checks, the full-speed re-force rate limit; then a mutation check (each rule broken in a copy must fail the scenarios) |
 | Stick watchdog (host) | `python test/host/test_stickwd.py`: `stickwd_core.c` built in WSL with ASan/UBSan: a USB error reopens the stick, a power cycle and a restart only when the last step didn't help (never twice in one burst), silence from a stick that answered before, nothing for a stick that never answered or nobody writes to, the retry wait; then each rule broken on purpose must fail |
-| Network watchdog (host) | `python test/host/test_netwd.py`: `netwd_core.c` built in WSL with ASan/UBSan: no restart for a network that never answered a ping, the warning at 2 minutes and the restart at 10 for one that did, and what starts the count over |
+| Network watchdog (host) | `python test/host/test_netwd.py`: `netwd_core.c` built in WSL with ASan/UBSan: no restart for a network that never answered a ping, the warning at 2 minutes and the restart at 10 for one that did or had a client, and what starts the count over |
 | Web server connection monitor (host) | `python test/host/test_webmon.py`: `webmon_core.c` built in WSL with ASan/UBSan: an idle connection's FIN after 20 s and cut-off 5 s later, never a FIN inside a handler, the 30 s and 900 s handler caps, a request that arrives after the FIN refused (a browser's retry would run a POST twice), an unread body's 5 s, slot reuse |
 | Redirects and update addresses (host) | `python test/host/test_url.py`: `url_core.c` built in WSL with ASan/UBSan: absolute, `//host`, `/path`, `?query` and relative references, scheme case, refused references, every buffer size around the result |
 | Radios dashboard (PC) | `MOCK_RADIOS=3 python tools/mock_bridge.py 18302` + `BRIDGE=http://127.0.0.1:18302 npm run dev` in `web/`: hub with three radios, a refused stick, Forget, per-radio settings |

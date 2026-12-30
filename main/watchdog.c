@@ -137,9 +137,12 @@ static void watchdog_task(void *arg) {
         for (int r = 0; r < RADIO_MAX; r++) client = client || g_radio[r].client_connected;  // any radio's client
         uint32_t gw = g_stats.gw;
         stats_unlock();
-        if (!s_test_target && (client || !link || !ip || ncpflash_busy())) {
-            // A client connected (Zigbee2MQTT or another radio's): the network works. No link: a cable, not something a restart fixes.
-            // A stick being flashed: a restart would cut the flash off halfway.
+        if (!s_test_target && client) {  // Zigbee2MQTT or another radio's: the network works
+            nw_client(&net);
+            continue;
+        }
+        if (!s_test_target && (!link || !ip || ncpflash_busy())) {
+            // No link: a cable, not something a restart fixes. A stick being flashed: a restart would cut the flash off halfway.
             nw_idle(&net);
             continue;
         }
