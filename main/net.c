@@ -68,6 +68,23 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data) {
     stats_event(EV_INFO, "Got IP " IPSTR, IP2STR(&e->ip_info.ip));
 }
 
+// The DHCP lease ran out and no server renewed it (ESP-IDF reports it 2 minutes later, also after the link went down,
+// where on_eth has said so already). lwIP keeps asking and on_ip follows. Up to 2.3.3 nothing noticed: the bridge still
+// showed its old address, and the network watchdog restarted it every 10 minutes for want of a DHCP server.
+static void on_lost_ip(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    (void)arg;
+    (void)base;
+    (void)id;
+    (void)data;
+    if (!s_has_ip) return;
+    s_has_ip = false;
+    stats_lock();
+    g_stats.eth_has_ip = false;
+    stats_unlock();
+    ESP_LOGW(TAG, "IP address lost: the DHCP lease ran out");
+    stats_event(EV_ERROR, "IP address lost: the DHCP lease ran out and no DHCP server answers");
+}
+
 void net_start(const bridge_settings_t *cfg) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -112,6 +129,7 @@ void net_start(const bridge_settings_t *cfg) {
 
     ESP_ERROR_CHECK(esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, on_eth, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, on_ip, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_LOST_IP, on_lost_ip, NULL));
 #if CONFIG_BRIDGE_TEST_BREAK == 2
     ESP_LOGE(TAG, "TEST BUILD: no network on purpose (Ethernet not started)");
 #else

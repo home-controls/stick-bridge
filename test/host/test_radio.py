@@ -30,6 +30,8 @@ MUTATIONS = [
         "            if (in_use[i]) {\n                serial_clash = true;",
         "            if (0) {\n                serial_clash = true;",
     ),
+    ("back before closed takes a free radio", "if (in_use[i] && left[i]) {", "if (in_use[i] && left[i] && i < 0) {"),
+    ("an empty radio holds sticks up", "if (in_use[i] && left[i]) {", "if (left[i]) {"),
     ("port match ignored", "if (b->port != dev->port && !(i == 0 && b->port == 0 && !b->serial[0])) continue;", ""),
     ("J3 serial-less leniency gone", "&& !(i == 0 && b->port == 0 && !b->serial[0])", ""),
     ("duplicate serial ignores port", "int pick = matches > 1 ? (same_port != RADIO_NONE ? same_port : first) : first;", "int pick = first;"),

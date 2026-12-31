@@ -137,13 +137,20 @@ export async function api<T = any>(path: string, opts: {method?: string; body?: 
 
 export const post = <T = any>(path: string, body: unknown = {}) => api<T>(path, {method: "POST", body});
 
+let authRetry: ReturnType<typeof setTimeout> | undefined;
 export async function loadAuth() {
     try {
         const r = await fetch("/api/state", {credentials: "same-origin", cache: "no-store"});
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
         auth.value = await r.json();
         reachable.value = true;
     } catch {
         reachable.value = false;
+        // Nothing polls before the first answer: keep asking, or the page would say "retrying…" for good.
+        if (!auth.value) {
+            clearTimeout(authRetry);
+            authRetry = setTimeout(loadAuth, 3000);
+        }
     }
 }
 
@@ -151,19 +158,37 @@ export async function loadAuth() {
 
 let evSince = 0;
 let logNext = 0;
+let logGen = 0; // bumped by every restart of the live log: an answer to a request from before it is dropped
+let statusAt = 0; // when the last status came (browser clock, ms)
+let lastLong = 0; // when the long history last came
 const quiet = () => document.visibilityState === "hidden";
 
 async function pollStatus() {
     const s = await api<Status>("/api/status");
     const prev = status.value;
+    const elapsed = (Date.now() - statusAt) / 1000;
+    statusAt = Date.now();
     bootEpoch.value = (s.epoch || nowS()) - s.uptime;
     status.value = s;
-    // The bridge restarted (watchdog, power) while this tab stayed open: its event ids start again at 1, and
-    // pollEvents would wait for one above the last it saw before showing anything new.
-    if (prev && s.uptime < prev.uptime) {
-        resetEvents();
-        pollEvents().catch(() => undefined);
+    // The bridge restarted (watchdog, power, an update) while this tab stayed open. Less uptime than the time that has
+    // passed gives it away; less than last time isn't enough, since a tab hidden overnight comes back to a bridge that
+    // may have been up again for longer than it had been then.
+    if (prev && s.uptime < prev.uptime + elapsed - 30) bridgeRestarted(prev.fw.version !== s.fw.version);
+}
+/** Everything counted from the bridge's boot starts over: event ids (pollEvents would wait for one above the last it saw),
+ *  uptimes in the histories, log positions. Changes that were waiting for a reboot are in. */
+function bridgeRestarted(newFirmware: boolean) {
+    if (newFirmware) {
+        location.reload(); // this page belongs to the old firmware
+        return;
     }
+    rebootNeeded.value = false;
+    resetEvents();
+    pollEvents().catch(() => undefined);
+    history.value = null;
+    historyLong.value = null;
+    lastLong = 0;
+    resetLog();
 }
 async function pollHistory() {
     history.value = await api<History>("/api/history");
@@ -187,13 +212,19 @@ async function pollDevices() {
     const r = await api<{uptime: number; devices: ZbDevice[]}>("/api/devices");
     devices.value = r.devices;
 }
+function resetLog() {
+    logGen++;
+    logNext = 0;
+    logText.value = "";
+}
 export async function pollLog(reset = false) {
-    if (reset) {
-        logNext = 0;
-        logText.value = "";
-    }
-    const r = await api<{next: number; text: string}>(`/api/log?since=${logNext}`);
-    if (logNext && r.next < logNext) logText.value = ""; // bridge rebooted
+    if (reset) resetLog();
+    const gen = logGen,
+        from = logNext;
+    const r = await api<{next: number; text: string}>(`/api/log?since=${from}`);
+    // Another poll's answer (the timer's, or one from before a reset) already covered this part: adding it would show it twice.
+    if (gen !== logGen || from !== logNext) return;
+    if (from && r.next < from) logText.value = ""; // bridge rebooted
     logNext = r.next;
     if (r.text) logText.value = (logText.value + r.text).slice(-120000);
 }
@@ -258,8 +289,7 @@ export function startPolling() {
         setInterval(run, ms);
     };
     // Status every 2 s where its numbers are on screen (Overview, System); elsewhere only the header pills use it.
-    let lastStatus = 0,
-        lastLong = 0;
+    let lastStatus = 0;
     const live = () => route.value[0] === "overview" || route.value[0] === "system";
     every(
         2000,
@@ -274,9 +304,9 @@ export function startPolling() {
     // The long ranges only change once per finished bucket (30 s for 1 h .. 10 min for 24 h): no need for more.
     every(
         15000,
-        () => {
-            lastLong = Date.now();
-            return pollHistoryLong();
+        async () => {
+            await pollHistoryLong();
+            lastLong = Date.now(); // only once it came: a failed one is tried again in 15 s, not a bucket later
         },
         () =>
             route.value[0] === "overview" && chartRange.value !== "15m" && Date.now() - lastLong >= Math.max(15, RANGES[chartRange.value].bucket) * 1000 - 500,
