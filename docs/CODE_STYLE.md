@@ -138,7 +138,7 @@ Running the checks locally:
 cd web && npm ci && npm run check && cd ..     # Biome, tsc, build (then git status must be clean)
 python3 test/host/run_all.py                   # host tests: gcc and zlib's headers; on Windows they run in WSL
 python3 tools/release_info.py                  # the version and its changelog entry
-uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .
+uvx ruff@0.17.8 check . && uvx ruff@0.17.8 format --check .
 uvx zizmor@1.33.1 --persona regular --min-severity medium .github/workflows
 node tools/privacy-check.mjs                   # patterns in ~/.config/stick-bridge/private-patterns.txt
 idf.py build                                   # the firmware, with ESP-IDF 5.5.6

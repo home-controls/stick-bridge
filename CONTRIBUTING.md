@@ -32,14 +32,14 @@ python3 test/host/run_all.py
 cd web && npm ci --ignore-scripts && npm run check && cd ..
 
 # the Python tools and tests: lint and format check (Ruff, the version CI pins)
-uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .
+uvx ruff@0.17.8 check . && uvx ruff@0.17.8 format --check .
 
 # the firmware
 idf.py build
 ```
 
 How code is written and formatted, and every check CI runs: [docs/CODE_STYLE.md](docs/CODE_STYLE.md).
-`npm run format` in `web/` and `uvx ruff@0.17.6 check --fix . && uvx ruff@0.17.6 format .` fix most findings.
+`npm run format` in `web/` and `uvx ruff@0.17.8 check --fix . && uvx ruff@0.17.8 format .` fix most findings.
 
 Details (hardware, flashing over USB, the mock bridge for UI work without a board, OTA test builds) are
 in [docs/TECHNICAL.md](docs/TECHNICAL.md).
