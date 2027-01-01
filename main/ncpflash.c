@@ -1,4 +1,5 @@
 #include "ncpflash.h"
+#include "fwcheck.h"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -110,6 +111,12 @@ static void busy_give(void) {
 }
 
 bool ncpflash_busy(void) { return s_busy; }
+
+// The end of a flash (ncpflash_flash took both).
+static void flash_give(void) {
+    fw_write_unlock();
+    busy_give();
+}
 
 static int64_t epoch_now(void) {
     struct timeval tv;
@@ -620,7 +627,7 @@ static void flash_task(void *arg) {
         img_kind_t k = kind_for_magic(h.magic);
         if ((why = xf_check(k, store_read, h.size, h.name, desc, sizeof(desc))) == NULL) {
             flash_other(&h, k, &cfg);
-            busy_give();
+            flash_give();
             vTaskDelete(NULL);
             return;
         }
@@ -632,7 +639,7 @@ static void flash_task(void *arg) {
         ESP_LOGE(TAG, "Not flashing: %s", why);
         stats_event_r(dongle_fl_index(), EV_ERROR, "Stick firmware not flashed: %s", why);
         finish(ST_FAILED, why);
-        busy_give();
+        flash_give();
         vTaskDelete(NULL);
         return;
     }
@@ -642,7 +649,7 @@ static void flash_task(void *arg) {
         why = dongle_fl_ready() ? "The stick is busy" : "No stick connected";
         stats_event_r(dongle_fl_index(), EV_ERROR, "Stick firmware not flashed: %s", why);
         finish(ST_FAILED, why);
-        busy_give();
+        flash_give();
         vTaskDelete(NULL);
         return;
     }
@@ -712,7 +719,7 @@ static void flash_task(void *arg) {
         stats_event_r(dongle_fl_index(), EV_ERROR, "Stick flash failed: %s (%s)", err, state);
         finish(ST_FAILED, err);
     }
-    busy_give();
+    flash_give();
     vTaskDelete(NULL);
 }
 
@@ -763,6 +770,12 @@ bool ncpflash_flash(const char *md5, char *why, size_t why_len) {
         busy_give();
         return false;
     }
+    // The bridge restarts at the end of its own update: never with a stick half flashed (flash_give releases it).
+    if (!fw_write_lock()) {
+        strlcpy(why, "The bridge is installing its own update or about to restart: flash the stick afterwards", why_len);
+        busy_give();
+        return false;
+    }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     memset(&s_fs, 0, sizeof(s_fs));
     s_fs.state = ST_RUNNING;
@@ -772,7 +785,7 @@ bool ncpflash_flash(const char *md5, char *why, size_t why_len) {
     xSemaphoreGive(s_lock);
     if (xTaskCreate(flash_task, "dongle_fw", 8192, NULL, 7, NULL) != pdPASS) {
         finish(ST_FAILED, "out of memory");
-        busy_give();
+        flash_give();
         strlcpy(why, "out of memory", why_len);
         return false;
     }

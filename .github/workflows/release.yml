@@ -37,7 +37,8 @@ jobs:
           fetch-depth: 0
       - id: v
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
+          # only a pushed tag publishes: "Run workflow" can pick a tag too, and is a dry run all the same
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
             version=$(python3 tools/release_info.py --tag "$GITHUB_REF_NAME")
             if ! git merge-base --is-ancestor HEAD origin/main; then
               echo "::error::$GITHUB_REF_NAME isn't on main: merge the release pull request first, then tag main"

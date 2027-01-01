@@ -52,6 +52,7 @@ struct dongle {
     volatile bool bind_pending;   // save ident as this radio's stick (dongle task: NVS)
     volatile bool adopt_pending;  // a new stick took this free radio: set the radio up for it (dongle task)
     volatile bool setup_pending;  // a client connected: save the radio as set up (dongle task: NVS)
+    volatile bool reopen_pending; // the stick didn't take a new baud: open it again at that baud (dongle task)
     char err[112];                // why the stick can't be used right now ("" = fine), guarded by id_mux
     uint8_t last_port;            // hub port the last stick was on (the flasher's re-enumerating sticks)
 
@@ -368,6 +369,16 @@ static void note_refused(uint8_t addr, const dongle_info_t *i, const char *why) 
     stats_event(EV_WARN, "USB stick %04x:%04x '%s' on %s not used: %s", i->vid, i->pid, i->product, where, why);
 }
 
+// Is a device with this USB address on the bus? True when the list can't be read: never call a stick gone on a guess.
+static bool on_bus(uint8_t addr) {
+    uint8_t addrs[DONGLE_USB_MAX * 2];
+    int n = 0;
+    if (usb_host_device_addr_list_fill(sizeof(addrs), addrs, &n) != ESP_OK || n >= (int)sizeof(addrs)) return true;
+    for (int i = 0; i < n; i++)
+        if ((addrs[i] & 0x7F) == addr) return true;
+    return false;
+}
+
 // Works out what this USB device is and which radio it belongs to. Runs in the CDC driver task (new device)
 // or the dongle task (scan).
 static void identify(usb_device_handle_t usb_dev) {
@@ -422,9 +433,20 @@ static void identify(usb_device_handle_t usb_dev) {
     } else {
         radio_slot_t slots[RADIO_MAX];
         settings_radio_slots(slots);
-        bool in_use[RADIO_MAX];
-        for (int i = 0; i < RADIO_MAX; i++) in_use[i] = s_d[i].have_target;
-        r = radio_assign(slots, in_use, &id, &how);
+        bool in_use[RADIO_MAX], left[RADIO_MAX];
+        for (int i = 0; i < RADIO_MAX; i++) {
+            in_use[i] = s_d[i].have_target;
+            left[i] = in_use[i] && (s_d[i].gone || !on_bus(s_d[i].info.usb_addr));
+        }
+        r = radio_assign(slots, in_use, left, &id, &how);
+        if (how == RA_WAIT) {
+            // The dongle task closes that radio (gone, or scan_bus for one that never opened) and scans again: this
+            // address isn't in s_seen, so the scan brings the stick back here.
+            xSemaphoreGive(s_assign_lock);
+            ESP_LOGI(TAG, "USB device %04x:%04x serial %s is back before its radio was closed: next scan", di.vid, di.pid, di.serial);
+            if (s_task && xTaskGetCurrentTaskHandle() != s_task) xTaskNotify(s_task, NOTIFY_NEW_DEV, eSetBits);
+            return;
+        }
         if (r != RADIO_NONE && how == RA_BOUND && slots[r].bound.port != id.port) how = RA_REPLACED;  // save the new port
     }
     if (r == RADIO_NONE) {
@@ -848,7 +870,8 @@ static void stick_watchdog(void) {
     }
     if (worst == SW_POWER_CYCLE) {
         ESP_LOGW(TAG, "Power-cycling J3: a stick stayed stuck after reopening it");
-        if (!cycle_j3(s_fs_only)) stats_event(EV_ERROR, "J3 didn't power on again after the power cycle: reboot the bridge");
+        // With J3 off every radio is dead, and a restart is this stick's next step anyway: don't wait for someone to notice.
+        if (!cycle_j3(s_fs_only)) watchdog_restart("J3 didn't power on again after a USB power cycle");
         return;  // every stick comes back and opens; a reopen asked for meanwhile is covered
     }
     for (int i = 0; i < RADIO_MAX; i++)
@@ -893,6 +916,10 @@ static void dongle_task(void *arg) {
             if (d->adopt_pending) {
                 d->adopt_pending = false;
                 adopt(d);
+            }
+            if (d->reopen_pending) {
+                d->reopen_pending = false;
+                if (d->port.h != NULL && !d->claimed) reopen_dongle(d);  // closed or being flashed: it opens at d->baud anyway
             }
             if (d->setup_pending) {
                 d->setup_pending = false;
@@ -1180,16 +1207,21 @@ esp_err_t dx_set_link_baud(dongle_t *d, uint32_t baud) {
     if (d->claimed) return ESP_ERR_INVALID_STATE;
     lock_fed(d->tx_lock);
     esp_err_t e = d->port.h ? us_set_baud(&d->port, baud) : ESP_OK;
-    if (e == ESP_OK) {
-        d->baud = baud;
-        d->tp.cfg.baud = baud;  // pacing times chunks against the line
-    }
+    // The radio's baud from now on, also when the stick didn't take it: every open sets it (kept at the old one, the
+    // stick ran at a baud Settings no longer showed until the next restart).
+    d->baud = baud;
+    d->tp.cfg.baud = baud;  // pacing times chunks against the line
     xSemaphoreGive(d->tx_lock);
+    portENTER_CRITICAL(&d->sw_mux);
+    sw_init(&d->sw);  // at a new baud it has to answer again before its silence counts
+    portEXIT_CRITICAL(&d->sw_mux);
     if (e == ESP_OK) {
         ESP_LOGI(TAG, "Radio %d: baud now %lu", d->idx + 1, (unsigned long)baud);
-        portENTER_CRITICAL(&d->sw_mux);
-        sw_init(&d->sw);  // at a new baud it has to answer again before its silence counts
-        portEXIT_CRITICAL(&d->sw_mux);
+    } else {
+        stats_event(EV_WARN, "Radio %d: the stick didn't take %lu baud (%s): reopening it at that baud", d->idx + 1,
+                    (unsigned long)baud, esp_err_to_name(e));
+        d->reopen_pending = true;
+        if (s_task) xTaskNotify(s_task, 0, eSetBits);  // just wakes the dongle task
     }
     return e;
 }
@@ -1300,13 +1332,19 @@ void dongle_release(void) {
     dongle_t *d = fl();
     if (!d->claimed) return;
     // Back to how the radio's client expects it: its baud, DTR and RTS on.
-    dongle_set_baud(d->baud);
-    dongle_set_lines(true, true);
+    esp_err_t be = dongle_set_baud(d->baud), le = dongle_set_lines(true, true);
+    bool bad = be != ESP_OK || (le != ESP_OK && le != ESP_ERR_NOT_SUPPORTED);
     if (d->rx) xStreamBufferReset(d->rx);
     portENTER_CRITICAL(&d->sw_mux);
+    bad |= d->sw.err_pending;  // a USB error during the flash: nothing the stick sends is read any more
     sw_init(&d->sw);  // it may run other firmware now
     portEXIT_CRITICAL(&d->sw_mux);
     d->claimed = false;
+    if (bad && d->ready) {  // a stick that is off the bus gets all this when it opens again
+        stats_event(EV_WARN, "Radio %d: the USB link had errors during the stick update: reopening the stick", d->idx + 1);
+        d->reopen_pending = true;
+        if (s_task) xTaskNotify(s_task, 0, eSetBits);  // just wakes the dongle task
+    }
     if (d->hw_pref) {
         char err[96];
         if (set_hw_flow(d, true, err, sizeof(err)) != ESP_OK)

@@ -46,6 +46,7 @@ static const char *TAG = "updater";
 // Before main.c confirms a new firmware (30 s): one that crashes while checking still rolls back.
 #define FIRST_CHECK_S 15
 #define CHECK_EVERY_S (TEST_LOOP ? 20 : 6 * 3600)
+#define CHECK_RETRY_S (TEST_LOOP ? 20 : 30 * 60)  // after a check that failed (no internet at that moment, GitHub busy)
 #define MANIFEST_MAX 8192
 // A whole request, redirects included, however slowly the server drips it (http_cutoff.c).
 #define DOWNLOAD_DEADLINE_S (TEST_LOOP ? 40 : 300)
@@ -154,6 +155,7 @@ static esp_http_client_handle_t open_url(const char *url, http_cutoff_t *co, int
         return NULL;
     }
     strlcpy(next, url, URL_MAX);
+    *why = NULL;  // a retry that works must not report the first try's failure
     *status = 0;
     *len = -1;
     esp_http_client_handle_t ret = NULL;
@@ -418,7 +420,7 @@ static void do_install(void) {
     s_up.done = 0;
     s_up.error[0] = 0;
     xSemaphoreGive(s_lock);
-    if (!fw_write_lock()) return set_error("Update failed: %s", "a firmware upload is in progress");
+    if (!fw_write_lock()) return set_error("Update failed: %s", "a firmware upload or a stick flash is in progress");
     stats_event(EV_INFO, "Installing firmware %s from git", r.latest);
 
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
@@ -507,7 +509,7 @@ static void do_install(void) {
             fail = "could not select the new firmware";
     }
     if (begun) esp_ota_abort(oh);  // the spare slot is dropped; the running firmware never changed
-    fw_write_unlock();
+    if (fail) fw_write_unlock();   // kept when it worked: nothing may write that slot or a stick before the restart
     ESP_LOGI(TAG, "Download of %s: %d of %d bytes in %lld ms, lowest free heap %u", r.latest, got, r.size,
              (esp_timer_get_time() - started) / 1000, (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DEFAULT));
     if (fail) {
@@ -572,7 +574,10 @@ static void updater_task(void *arg) {
         bool due = (cfg.update_auto || TEST_LOOP) && stats_uptime_s() >= next_check;
         if ((bits & NOTIFY_CHECK) || (due && net_has_ip())) {
             do_check();
-            next_check = stats_uptime_s() + CHECK_EVERY_S;
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            bool failed = s_up.state == UP_ERROR;
+            xSemaphoreGive(s_lock);
+            next_check = stats_uptime_s() + (failed ? CHECK_RETRY_S : CHECK_EVERY_S);
         }
     }
 }
@@ -632,6 +637,7 @@ void updater_add_json(cJSON *root) {
     cJSON_AddStringToObject(o, "source", where);       // where the train is read from
     cJSON_AddStringToObject(o, "manifest", u.source);  // the manifest the last check read ("" before one)
     cJSON_AddBoolToObject(o, "latest_prerelease", u.latest[0] && ver_is_prerelease(u.latest));
+    cJSON_AddBoolToObject(o, "newer", u.latest[0] && fw_version_cmp(u.latest, esp_app_get_description()->version) > 0);
     cJSON_AddBoolToObject(o, "auto", cfg.update_auto);
     cJSON_AddStringToObject(o, "rolled_back", s_rolled_back);
 }

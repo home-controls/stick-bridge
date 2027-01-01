@@ -795,6 +795,28 @@ def main():
         spinel=True,
         extra=lambda r, d: None if r["entered"] == "RTS/DTR reset" else r["entered"],
     )
+    flash(
+        "thread: bootloader rejects at the first block, the old RCP runs on",
+        rcp,
+        Dongle(proto="spinel", app_baud=460800, new_proto="spinel", early_reject=True),
+        app_baud=460800,
+        new_baud=460800,
+        spinel=True,
+        expect_ok=False,
+        err_has="wrong product",
+        extra=lambda r, d: None if r["app_left_running"] and not r["in_bootloader"] and d.mode == "app" else r,
+    )
+    flash(
+        "thread: no way into the bootloader, the old RCP runs on",
+        rcp,
+        Dongle(proto="spinel", app_baud=460800, new_proto="spinel", spinel_bl_reset=False, rtsdtr=False),
+        app_baud=460800,
+        new_baud=460800,
+        spinel=True,
+        expect_ok=False,
+        err_has="into its bootloader",
+        extra=lambda r, d: None if r["app_left_running"] and d.mode == "app" else r,
+    )
     flash("expects thread but the firmware is a coordinator", rcp, Dongle(new_proto="ezsp"), spinel=True, expect_ok=False, err_has="OpenThread RCP")
     flash(
         "damaged image never reaches the dongle",

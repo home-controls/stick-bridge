@@ -418,7 +418,8 @@ function roleMismatch(role: Role, r?: Radio): string | null {
 }
 
 const EDITABLE = ["name", "role", "tcp_port", "allow", "baud"] as const;
-const differs = (a: RadioLink, b: RadioLink) => EDITABLE.some((k) => String(a[k]).trim() !== String(b[k]).trim());
+const fieldDiffers = (a: RadioLink, b: RadioLink, k: (typeof EDITABLE)[number]) => String(a[k]).trim() !== String(b[k]).trim();
+const differs = (a: RadioLink, b: RadioLink) => EDITABLE.some((k) => fieldDiffers(a, b, k));
 const copyLinks = (c: Config) => (c.radios ?? []).map((r) => ({...r}));
 
 /** Settings: one panel per shown radio, all in the same layout, and the full-speed-only port. */
@@ -428,6 +429,7 @@ export function RadiosSettingsCard() {
     const [d, setD] = useState<RadioLink[] | null>(null);
     const [base, setBase] = useState<RadioLink[] | null>(null);
     const [fs, setFs] = useState<boolean>(true);
+    const fsBase = useRef(true); // the setting fs was loaded from: edited when they differ
     const [m, setM] = useState<{ok: boolean; text: string} | null>(null);
 
     // A new config (a stick plugged in or out, a save): take it for every radio the user hasn't edited.
@@ -437,9 +439,12 @@ export function RadiosSettingsCard() {
         if (!d || !base) {
             setD(fresh);
             setBase(fresh.map((r) => ({...r})));
-            setFs(c.usb_fs_only !== false);
+            fsBase.current = c.usb_fs_only !== false;
+            setFs(fsBase.current);
             return;
         }
+        if (fs === fsBase.current) setFs(c.usb_fs_only !== false);
+        fsBase.current = c.usb_fs_only !== false;
         const keep = (i: number) => {
             const x = d.find((r) => r.index === i),
                 b = base.find((r) => r.index === i);
@@ -476,7 +481,8 @@ export function RadiosSettingsCard() {
         const f = copyLinks(cfg);
         setD(f);
         setBase(f.map((r) => ({...r})));
-        setFs(cfg.usb_fs_only !== false);
+        fsBase.current = cfg.usb_fs_only !== false;
+        setFs(fsBase.current);
     };
     const shown = d.filter((r) => c.radios!.find((x) => x.index === r.index)?.shown);
 
@@ -496,16 +502,14 @@ export function RadiosSettingsCard() {
         try {
             const body: Record<string, unknown> = {};
             if (fsChanged) body.usb_fs_only = fs;
+            // Only the fields that were changed: another one may have moved on the bridge since this form was loaded (a
+            // flash that switched the baud, another browser), and gen doesn't tell.
             if (changed.length)
-                body.radios = changed.map((r) => ({
-                    index: r.index,
-                    gen: base.find((x) => x.index === r.index)!.gen,
-                    name: r.name.trim(),
-                    role: r.role,
-                    tcp_port: Number(r.tcp_port),
-                    allow: r.allow.trim(),
-                    baud: Number(r.baud),
-                }));
+                body.radios = changed.map((r) => {
+                    const b = base.find((x) => x.index === r.index)!;
+                    const now = {name: r.name.trim(), role: r.role, tcp_port: Number(r.tcp_port), allow: r.allow.trim(), baud: Number(r.baud)};
+                    return {index: r.index, gen: b.gen, ...Object.fromEntries(EDITABLE.filter((k) => fieldDiffers(r, b, k)).map((k) => [k, now[k]]))};
+                });
             const r = await post<Config & {reboot_required: boolean}>("/api/config", body);
             config.value = r;
             startOver(r);
